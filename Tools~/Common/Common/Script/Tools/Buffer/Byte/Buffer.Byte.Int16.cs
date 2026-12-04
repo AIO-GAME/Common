@@ -12,7 +12,7 @@ namespace AIO
         public short ReadInt16(bool reverse = false) { return Arrays.GetInt16(ref ReadIndex, reverse); }
 
         /// <inheritdoc/> 
-        public short[] ReadInt16Array(bool reverse = false) { return Arrays.GetInt16Array(ref ReadIndex, reverse); }
+        public short[] ReadInt16Array(bool reverse = false) { return WrittenBytes.GetInt16Array(ref ReadIndex, reverse); }
 
         /// <inheritdoc/> 
         public void WriteInt16(short value, bool reverse = false)
@@ -24,6 +24,7 @@ namespace AIO
         /// <inheritdoc/> 
         public void WriteInt16Array(ICollection<short> value, bool reverse = false)
         {
+            if (value == null) { WriteLen(-1); return; }
             WriteLen(value.Count);
             AutomaticExpansion(value.Count * 2);
             foreach (var item in value) Arrays.SetInt16(ref WriteIndex, item, reverse);

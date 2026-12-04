@@ -17,23 +17,15 @@ namespace AIO
         /// </summary>
         public static void Read(this BufferRing<byte> buffer, Stream stream, in int count)
         {
-            if (count > buffer.Count) CS.WriteLine($"bufferList length < count, {buffer.Count} {count}");
-            var alreadyCopyCount = 0;
-            while (alreadyCopyCount < count)
+            if (stream == null) throw new ArgumentNullException(nameof(stream));
+            if (count < 0 || count > buffer.Count) throw new ArgumentOutOfRangeException(nameof(count));
+            var remaining = count;
+            while (remaining > 0)
             {
-                var n = count - alreadyCopyCount;
-                if (buffer.Capacity - buffer.ReadOffset > n) //实现方法同上类似
-                {
-                    stream.Write(buffer.First, buffer.ReadOffset, n);
-                    buffer.ReadOffset += n;
-                    alreadyCopyCount  += n;
-                }
-                else
-                {
-                    stream.Write(buffer.First, buffer.ReadOffset, buffer.Capacity - buffer.ReadOffset);
-                    alreadyCopyCount += buffer.Capacity - buffer.ReadOffset;
-                    buffer.RemoveFirst();
-                }
+                var length = Math.Min(remaining, buffer.Capacity - buffer.ReadOffset);
+                stream.Write(buffer.First, buffer.ReadOffset, length);
+                buffer.ReadOffset += length;
+                remaining -= length;
             }
         }
 
@@ -42,25 +34,13 @@ namespace AIO
         /// </summary>
         public static void Write(this BufferRing<byte> buffer, Stream stream)
         {
-            var count = (int)(stream.Length - stream.Position);
-            var alreadyCopyCount = 0;
-            while (alreadyCopyCount < count)
+            if (stream == null) throw new ArgumentNullException(nameof(stream));
+            while (true)
             {
-                if (buffer.WriteOffset == buffer.Capacity) buffer.AddLast();
-
-                var n = count - alreadyCopyCount;
-                if (buffer.Capacity - buffer.WriteOffset > n)
-                {
-                    _                  =  stream.Read(buffer, buffer.WriteOffset, n);
-                    buffer.WriteOffset += count - alreadyCopyCount;
-                    alreadyCopyCount   += n;
-                }
-                else
-                {
-                    _                  =  stream.Read(buffer, buffer.WriteOffset, buffer.Capacity - buffer.WriteOffset);
-                    alreadyCopyCount   += buffer.Capacity - buffer.WriteOffset;
-                    buffer.WriteOffset =  buffer.Capacity;
-                }
+                buffer.IsLastFull();
+                var read = stream.Read(buffer.Last, buffer.WriteOffset, buffer.Capacity - buffer.WriteOffset);
+                if (read == 0) return;
+                buffer.WriteOffset += read;
             }
         }
     }

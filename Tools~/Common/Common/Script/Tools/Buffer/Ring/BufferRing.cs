@@ -21,22 +21,23 @@ namespace AIO
         /// <summary>
         /// 存储队列 该队列专门存储数据作为对象池
         /// </summary>
-        private static readonly Dictionary<int, ConcurrentQueue<T[]>> FreedDic =
-            new Dictionary<int, ConcurrentQueue<T[]>>();
+        private static readonly ConcurrentDictionary<int, ConcurrentQueue<T[]>> FreedDic =
+            new ConcurrentDictionary<int, ConcurrentQueue<T[]>>();
 
         /// <summary>
         /// 读写队列 该队列专门处理数据读写
         /// </summary>
         private readonly Queue<T[]> UsedDic;
+        private readonly ConcurrentQueue<T[]> freeSegments;
 
         /// <summary>
         /// 构造函数
         /// </summary>
         public BufferRing(int capacity = 4096)
         {
+            if (capacity <= 0) throw new ArgumentOutOfRangeException(nameof(capacity));
             UsedDic = new Queue<T[]>();
-            if (!FreedDic.ContainsKey(capacity))
-                FreedDic.Add(capacity, new ConcurrentQueue<T[]>());
+            freeSegments = FreedDic.GetOrAdd(capacity, _ => new ConcurrentQueue<T[]>());
             Capacity = capacity;
             AddLast();
         }
@@ -52,7 +53,28 @@ namespace AIO
         /// <summary>
         /// 容量
         /// </summary>
-        public override int Capacity { get; protected set; }
+        public override int Capacity
+        {
+            get => segmentSize;
+            protected set
+            {
+                if (segmentSize != 0 && value != segmentSize)
+                    throw new NotSupportedException("Ring segment size is fixed.");
+                segmentSize = value;
+            }
+        }
+        private int segmentSize;
+
+        public override void Skip(int count)
+        {
+            ValidateRange(Count, 0, count);
+            while (count > 0)
+            {
+                var length = Math.Min(count, Capacity - ReadIndex);
+                ReadOffset += length;
+                count -= length;
+            }
+        }
 
         /// <summary>
         /// 第一个读取的数组长度 队列最上面的数据数组
@@ -100,8 +122,9 @@ namespace AIO
             get => WriteIndex;
             set
             {
-                if (value < ReadIndex)
-                    CS.WriteLine($"Set Top invalid top : {value}");
+                if (value < 0 || value > Capacity || (UsedDic.Count <= 1 && value < ReadIndex))
+                    throw new ArgumentOutOfRangeException(nameof(value));
+                if (UsedDic.Count == 0) AddLast();
                 WriteIndex = value;
             }
         }
@@ -109,17 +132,15 @@ namespace AIO
         /// <summary> 返回:有效字节数组 </summary>
         public override T[] ToArray()
         {
-            var len = WriteIndex - ReadIndex; //当前数组剩余长度
-            if (len < 0) throw new ArgumentOutOfRangeException("Ring Buffer Error : WriteIndex - ReadIndex < 0 !!!");
-            var bytes = new T[UsedDic.Count * Capacity + len]; //全部数据
-            var index = 0;
-            foreach (var item in UsedDic.ToArray())
+            var bytes = new T[Count];
+            int destination = 0, offset = ReadIndex;
+            foreach (var segment in UsedDic)
             {
-                if (index == UsedDic.Count - 1) break;
-                Array.Copy(item, 0, bytes, index++ * Capacity, Capacity);
+                var length = Math.Min(Capacity - offset, bytes.Length - destination);
+                Array.Copy(segment, offset, bytes, destination, length);
+                destination += length;
+                offset = 0;
             }
-
-            Array.Copy(Arrays, ReadIndex, bytes, (UsedDic.Count - 1) * Capacity, len);
             return bytes;
         }
 
@@ -128,17 +149,10 @@ namespace AIO
         /// </summary>
         internal void AddLast()
         {
-            T[] buffer;
-            // 对象池中有废弃数组 可以入列到 读写数据队列
-            if (FreedDic[Capacity].Count > 0)
-                FreedDic[Capacity].TryDequeue(out buffer);
-            // 否则 则重新创建一个byte[SIZE] 数组
-            else buffer = new T[Capacity];
-
-            UsedDic.Enqueue(buffer); //
-            Arrays = buffer;
-
-            ReadIndex = WriteIndex = 0;
+            if (!freeSegments.TryDequeue(out var segment)) segment = new T[Capacity];
+            UsedDic.Enqueue(segment);
+            Arrays = segment;
+            WriteIndex = 0;
         }
 
         /// <summary>
@@ -146,8 +160,14 @@ namespace AIO
         /// </summary>
         internal void RemoveFirst()
         {
-            if (UsedDic.Count > 0)
-                FreedDic[Capacity].Enqueue(UsedDic.Dequeue());
+            var segment = UsedDic.Dequeue();
+            Array.Clear(segment, 0, segment.Length);
+            freeSegments.Enqueue(segment);
+            if (UsedDic.Count == 0)
+            {
+                Arrays = null;
+                WriteIndex = 0;
+            }
             ReadIndex = 0;
         }
 
@@ -178,8 +198,8 @@ namespace AIO
         /// <returns>实际读取长度</returns>
         public int Read(T[] Buffer, int Offset, int count)
         {
-            if (Buffer.Length < Offset + count)
-                CS.WriteLine($"Buffer List length < count, buffer length: {Buffer.Length} {Offset} {count}");
+            if (Buffer == null) throw new ArgumentNullException(nameof(Buffer));
+            ValidateRange(Buffer.Length, Offset, count);
 
             var length = Count;
             // 传入读取长度 比 存储容量小的时候 则默认读取 存储容量的最大值 并将实际读取长度返回
@@ -221,33 +241,131 @@ namespace AIO
         public override void Write(IList<T> buffer, int offset, int count)
         {
             if (buffer == null) return;
-            var alreadyCopyCount = 0;
-
-            while (alreadyCopyCount < count)
+            if (buffer is Buffer<T> source) buffer = source.ToArray();
+            ValidateRange(buffer.Count, offset, count);
+            while (count > 0)
             {
-                if (WriteIndex == Capacity) //如果写入的开始位置 等于 容量 则在队列新增一个数组
-                    AddLast();
-
-                var n = count - alreadyCopyCount;
-                if (Capacity - WriteIndex > n) //写入数组长度 大余 实际写入长度 正常写入
-                {
-                    //Array.Copy(buffer, alreadyCopyCount + offset, Arrays, WriteIndex, n);
-                    for (var i = alreadyCopyCount + offset; i < n; i++)
-                        Arrays[WriteIndex + i] = buffer[i];
-
-                    WriteIndex       += count - alreadyCopyCount;
-                    alreadyCopyCount += n;
-                }
-                else //否则 则只会写入当前写入数组容量最大值为止 再次进入 写入位置 容量大小判断 进入循环
-                {
-                    //Array.Copy(buffer, alreadyCopyCount + offset, Arrays, WriteIndex, Capacity - WriteIndex);
-                    for (var i = alreadyCopyCount + offset; i < Capacity - WriteIndex; i++)
-                        Arrays[WriteIndex + i] = buffer[i];
-
-                    alreadyCopyCount += Capacity - WriteIndex;
-                    WriteIndex       =  Capacity;
-                }
+                if (UsedDic.Count == 0 || WriteIndex == Capacity) AddLast();
+                var length = Math.Min(Capacity - WriteIndex, count);
+                for (var i = 0; i < length; i++) Arrays[WriteIndex + i] = buffer[offset + i];
+                WriteIndex += length;
+                offset += length;
+                count -= length;
             }
+        }
+
+        private static void ValidateRange(int length, int offset, int count)
+        {
+            if (offset < 0 || offset > length) throw new ArgumentOutOfRangeException(nameof(offset));
+            if (count < 0 || count > length - offset) throw new ArgumentOutOfRangeException(nameof(count));
+        }
+
+        public override void Write(ICollection<T> bytes, int pos, int len)
+        {
+            if (bytes == null) return;
+            if (bytes is IList<T> list && !(bytes is Buffer<T>))
+            {
+                Write(list, pos, len);
+                return;
+            }
+            ValidateRange(bytes.Count, pos, len);
+            if (len == 0) return;
+            var source = bytes is Buffer<T> buffer ? buffer.ToArray() : new List<T>(bytes).ToArray();
+            Write(source, pos, len);
+        }
+
+        public override int ReadOffset
+        {
+            get => ReadIndex;
+            set
+            {
+                var limit = UsedDic.Count > 1 ? Capacity : WriteIndex;
+                if (value < 0 || value > limit) throw new ArgumentOutOfRangeException(nameof(value));
+                ReadIndex = value;
+                if (value == Capacity) RemoveFirst();
+            }
+        }
+
+        private T[] Locate(int index, out int offset)
+        {
+            if (index < 0 || index >= Count) throw new ArgumentOutOfRangeException(nameof(index));
+            offset = ReadIndex;
+            foreach (var segment in UsedDic)
+            {
+                if (index < Capacity - offset)
+                {
+                    offset += index;
+                    return segment;
+                }
+                index -= Capacity - offset;
+                offset = 0;
+            }
+            throw new InvalidOperationException();
+        }
+
+        public override T this[int index]
+        {
+            get { var segment = Locate(index, out var offset); return segment[offset]; }
+            set { var segment = Locate(index, out var offset); segment[offset] = value; }
+        }
+
+        public override void Add(T item)
+        {
+            if (UsedDic.Count == 0 || WriteIndex == Capacity) AddLast();
+            Arrays[WriteIndex++] = item;
+        }
+
+        public override IEnumerator<T> GetEnumerator()
+        {
+            int remaining = Count, start = ReadIndex;
+            foreach (var segment in UsedDic)
+            {
+                var length = Math.Min(remaining, Capacity - start);
+                for (var i = 0; i < length; i++) yield return segment[start + i];
+                remaining -= length;
+                start = 0;
+            }
+        }
+
+        public override int IndexOf(T item)
+        {
+            var index = 0;
+            foreach (var element in this)
+            {
+                if (EqualityComparer<T>.Default.Equals(element, item)) return index;
+                index++;
+            }
+            return -1;
+        }
+
+        public override bool Contains(T item) => IndexOf(item) >= 0;
+        public override void CopyTo(T[] array, int arrayIndex) => ToArray().CopyTo(array, arrayIndex);
+        public override object Clone() => new BufferRing<T>(ToArray(), Capacity);
+
+        public override void Insert(int index, T item)
+        {
+            if (index == Count) { Add(item); return; }
+            var items = new List<T>(ToArray());
+            items.Insert(index, item);
+            Clear();
+            Write(items);
+        }
+
+        public override void RemoveAt(int index)
+        {
+            if (index == 0 && Count > 0) { Skip(1); return; }
+            var items = new List<T>(ToArray());
+            items.RemoveAt(index);
+            Clear();
+            Write(items);
+        }
+
+        public override bool Remove(T item)
+        {
+            var index = IndexOf(item);
+            if (index < 0) return false;
+            RemoveAt(index);
+            return true;
         }
 
         /// <inheritdoc />

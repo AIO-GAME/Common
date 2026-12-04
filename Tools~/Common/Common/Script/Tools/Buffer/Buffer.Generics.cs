@@ -43,20 +43,13 @@ namespace AIO
         /// </summary>
         public Buffer(T[] bytes, int index = 0, int count = 0)
         {
-            if (bytes == null || bytes.Length == 0)
-            {
-                Arrays     = new T[CAPACITY];
-                WriteIndex = 0;
-            }
-            else
-            {
-                if (count == 0) count = bytes.Length;
-                WriteIndex = count - index;
-                Arrays     = new T[WriteIndex];
-                Array.ConstrainedCopy(bytes, index, Arrays, 0, WriteIndex);
-            }
-
-            ReadIndex = 0;
+            bytes = bytes ?? Array.Empty<T>();
+            if ((uint)index > (uint)bytes.Length) throw new ArgumentOutOfRangeException(nameof(index));
+            if (count == 0) count = bytes.Length - index;
+            if ((uint)count > (uint)(bytes.Length - index)) throw new ArgumentOutOfRangeException(nameof(count));
+            Arrays = new T[count == 0 ? CAPACITY : count];
+            Array.Copy(bytes, index, Arrays, 0, count);
+            WriteIndex = count;
         }
 
         /// <summary>
@@ -76,7 +69,7 @@ namespace AIO
                 if (value > c)
                 {
                     // 每次扩大一倍 +1是防止i=0导致死循环
-                    while (c < value) c = (c << 1) + 1;
+                    while (c < value) c = c >= int.MaxValue / 2 ? value : (c << 1) + 1;
                     var newArray        = new T[c];
                     Array.ConstrainedCopy(Arrays, 0, newArray, 0, WriteIndex);
                     Arrays = newArray;
@@ -87,13 +80,13 @@ namespace AIO
         /// <summary>
         /// Is the buffer empty?
         /// </summary>
-        public bool IsEmpty => Arrays is null || (WriteIndex == ReadIndex && ReadIndex == 0);
+        public bool IsEmpty => Count == 0;
 
         /// <summary>
         /// 自动扩容一杯
         /// </summary>
         /// <remarks>Reserve the buffer of the given capacity</remarks>
-        public void Reserve() { Capacity = Arrays.Length << (1 + 1); }
+        public void Reserve() { Capacity = checked(Arrays.Length * 2); }
 
         /// <summary>
         /// 自动扩容
@@ -116,7 +109,7 @@ namespace AIO
         /// <summary> 
         /// 将指定字节缓冲区数据写入当前缓存区
         /// </summary>
-        public virtual void Write(Buffer<T> data) { Write(data.Arrays, data.ReadIndex, data.Count); }
+        public virtual void Write(Buffer<T> data) { Write(data.ToArray()); }
 
         /// <summary> 
         /// 将指定字节缓冲区数据写入当前缓存区
@@ -128,13 +121,18 @@ namespace AIO
         /// </summary>
         public virtual void Write(IList<T> bytes, int pos, int len)
         {
-            if (len <= 0) return;
-            if (pos >= len) throw new IndexOutOfRangeException("pos should have less than len");
+            if (bytes == null) throw new ArgumentNullException(nameof(bytes));
+            ValidateSlice(bytes.Count, pos, len);
+            Capacity = checked(WriteIndex + len);
+            if (bytes is T[] array) Array.Copy(array, pos, Arrays, WriteIndex, len);
+            else for (var i = 0; i < len; i++) Arrays[WriteIndex + i] = bytes[pos + i];
+            WriteIndex += len;
+        }
 
-            var EndIndex                                         = WriteIndex + len;
-            if (Arrays.Length < EndIndex) Capacity               = EndIndex;
-            for (var i = pos; i < len; i++) Arrays[WriteIndex++] = bytes[i];
-            WriteIndex = EndIndex;
+        private static void ValidateSlice(int length, int pos, int len)
+        {
+            if ((uint)pos > (uint)length) throw new ArgumentOutOfRangeException(nameof(pos));
+            if ((uint)len > (uint)(length - pos)) throw new ArgumentOutOfRangeException(nameof(len));
         }
 
         /// <summary>
@@ -142,19 +140,18 @@ namespace AIO
         /// </summary>
         public virtual void Write(ICollection<T> bytes, int pos, int len)
         {
-            if (len <= 0) return;
-            if (pos >= len) throw new IndexOutOfRangeException("pos should have less than len");
-
-            var EndIndex                           = WriteIndex + len;
-            if (Arrays.Length < EndIndex) Capacity = EndIndex;
-            var i                                  = pos;
+            if (bytes == null) throw new ArgumentNullException(nameof(bytes));
+            if (bytes is IList<T> list) { Write(list, pos, len); return; }
+            ValidateSlice(bytes.Count, pos, len);
+            Capacity = checked(WriteIndex + len);
+            int copied = 0;
             foreach (var item in bytes)
             {
-                if (i++ >= len) break;
-                Arrays[WriteIndex++] = item;
+                if (copied == len) break;
+                if (pos-- > 0) continue;
+                Arrays[WriteIndex + copied++] = item;
             }
-
-            WriteIndex = EndIndex;
+            WriteIndex += copied;
         }
     }
 }

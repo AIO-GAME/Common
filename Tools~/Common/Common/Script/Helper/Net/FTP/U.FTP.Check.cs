@@ -188,10 +188,7 @@ namespace AIO
                 }
                 catch (WebException ex)
                 {
-#if DEBUG
-                    CS.WriteLine("{0} {2}:{3}@{1} ->\n {4}",
-                                      nameof(Check), ex.Response.ResponseUri, user, pass, ex.Message);
-#endif
+                    LogFailure(nameof(Check), ex);
                     return false;
                 }
             }
@@ -228,10 +225,7 @@ namespace AIO
                 }
                 catch (WebException ex)
                 {
-#if DEBUG
-                    CS.WriteLine("{0} {2}:{3}@{1} ->\n {4}",
-                                      nameof(CheckAsync), ex.Response.ResponseUri, user, pass, ex.Message);
-#endif
+                    LogFailure(nameof(CheckAsync), ex);
                     return false;
                 }
             }

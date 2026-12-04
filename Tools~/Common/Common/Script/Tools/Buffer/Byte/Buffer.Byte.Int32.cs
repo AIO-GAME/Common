@@ -12,7 +12,7 @@ namespace AIO
         public int ReadInt32(bool reverse = false) { return Arrays.GetInt32(ref ReadIndex, reverse); }
 
         /// <inheritdoc/> 
-        public int[] ReadInt32Array(bool reverse = false) { return Arrays.GetInt32Array(ref ReadIndex, reverse); }
+        public int[] ReadInt32Array(bool reverse = false) { return WrittenBytes.GetInt32Array(ref ReadIndex, reverse); }
 
 
         /// <inheritdoc/> 
@@ -25,6 +25,7 @@ namespace AIO
         /// <inheritdoc/> 
         public void WriteInt32Array(ICollection<int> value, bool reverse = false)
         {
+            if (value == null) { WriteLen(-1); return; }
             WriteLen(value.Count);
             AutomaticExpansion(value.Count * 4);
             foreach (var item in value) Arrays.SetInt32(ref WriteIndex, item, reverse);

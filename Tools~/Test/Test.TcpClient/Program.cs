@@ -46,7 +46,8 @@ public partial class Program
             }
 
             // Send the entered text to the chat server
-            client.SendAsync(line);
+            try { client.SendAsync(AIO.Net.TcpTextFrames.Encode(line)); }
+            catch (ArgumentOutOfRangeException) { Console.Error.WriteLine("Message exceeds 64 KiB."); }
         }
 
         // Disconnect the client

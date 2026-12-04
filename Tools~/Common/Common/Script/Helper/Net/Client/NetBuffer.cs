@@ -92,6 +92,12 @@ namespace AIO
             Offset = 0;
         }
 
+        internal void Clear(int maxRetainedBytes)
+        {
+            Clear();
+            if (Capacity > maxRetainedBytes) Arrays = Array.Empty<byte>();
+        }
+
         /// <summary>
         /// Extract the string from buffer of the given offset and size
         /// </summary>
@@ -138,7 +144,7 @@ namespace AIO
 
             if (capacity > Capacity)
             {
-                var data = new byte[Math.Max(capacity, 2 * Capacity)];
+                var data = new byte[Math.Max(capacity, Math.Min(0x7FEFFFFFL, 2L * Capacity))];
                 Array.Copy(Arrays, 0, data, 0, Count);
                 Arrays = data;
             }
@@ -218,7 +224,7 @@ namespace AIO
         public long Write(ICollection<byte> buffer)
         {
             Reserve(Count + buffer.Count);
-            buffer.CopyTo(Arrays.ToArray(), Count);
+            buffer.CopyTo(Arrays, Count);
             Count += buffer.Count;
             return buffer.Count;
         }

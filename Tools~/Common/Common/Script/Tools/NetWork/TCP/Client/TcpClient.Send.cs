@@ -10,7 +10,7 @@ namespace AIO.Net
 {
     public partial class TcpClient
     {
-        private readonly object               SendLock = new object();
+        private protected readonly object     SendLock = new object();
         private          NetBuffer            _sendNetBufferFlush;
         private          NetBuffer            _sendNetBufferMain;
         private          long                 SendBufferFlushOffset;
@@ -54,10 +54,6 @@ namespace AIO.Net
                             // End sending process
                             Sending = false;
                         }
-                    }
-                    else
-                    {
-                        return;
                     }
                 }
 
@@ -133,26 +129,14 @@ namespace AIO.Net
         /// <returns>Size of sent data</returns>
         public virtual long Send(byte[] buffer, int offset, int size)
         {
-            var data = new byte[size - offset];
-            Array.Copy(data, offset, data, 0, size);
-            return Send(data);
-        }
-
-        /// <summary>
-        /// Send data to the server (synchronous)
-        /// </summary>
-        /// <param name="buffer">Buffer to send</param>
-        /// <returns>Size of sent data</returns>
-        public long Send(byte[] buffer)
-        {
             if (!IsConnected)
                 return 0;
 
-            if (buffer is null || buffer.Length == 0)
+            if (buffer is null || size == 0)
                 return 0;
 
             // Sent data to the server
-            long sent = Socket.Send(buffer, 0, buffer.Length, SocketFlags.None, out var ec);
+            long sent = Socket.Send(buffer, offset, size, SocketFlags.None, out var ec);
             if (sent > 0)
             {
                 // Update statistic
@@ -170,6 +154,16 @@ namespace AIO.Net
             }
 
             return sent;
+        }
+
+        /// <summary>
+        /// Send data to the server (synchronous)
+        /// </summary>
+        /// <param name="buffer">Buffer to send</param>
+        /// <returns>Size of sent data</returns>
+        public long Send(byte[] buffer)
+        {
+            return buffer == null ? 0 : Send(buffer, 0, buffer.Length);
         }
 
         /// <summary>
@@ -205,22 +199,35 @@ namespace AIO.Net
         /// <returns>'true' if the data was successfully sent, 'false' if the client is not connected</returns>
         public bool SendAsync(byte[] buffer)
         {
+            return SendAsync(buffer, 0, buffer?.Length ?? 0);
+        }
+
+        /// <summary>
+        /// Send data to the server (asynchronous)
+        /// </summary>
+        /// <param name="buffer">Buffer to send</param>
+        /// <param name="offset">Buffer offset</param>
+        /// <param name="size">Buffer size</param>
+        /// <returns>'true' if the data was successfully sent, 'false' if the client is not connected</returns>
+        public bool SendAsync(byte[] buffer, int offset, int size)
+        {
             if (!IsConnected) return false;
 
-            if (buffer is null || buffer.Length == 0) return true;
+            if (buffer is null || size == 0) return true;
 
             lock (SendLock)
             {
+                if ((uint)offset > (uint)buffer.Length || (uint)size > (uint)(buffer.Length - offset))
+                    throw new ArgumentOutOfRangeException();
                 // Check the send buffer limit
-                if (_sendNetBufferMain.Count + buffer.Length > Option.SendBufferLimit && Option.SendBufferLimit > 0)
+                if ((long)_sendNetBufferMain.Count + size > Option.SendBufferLimit && Option.SendBufferLimit > 0)
                 {
                     SendError(SocketError.NoBufferSpaceAvailable);
                     return false;
                 }
 
                 // Fill the main send buffer
-                // SendBufferMain.Append(buffer);
-                _sendNetBufferMain.Write(buffer);
+                _sendNetBufferMain.Write(buffer, offset, size);
 
                 // Update statistic
                 BytesPending = _sendNetBufferMain.Count;
@@ -235,20 +242,6 @@ namespace AIO.Net
             }
 
             return true;
-        }
-
-        /// <summary>
-        /// Send data to the server (asynchronous)
-        /// </summary>
-        /// <param name="buffer">Buffer to send</param>
-        /// <param name="offset">Buffer offset</param>
-        /// <param name="size">Buffer size</param>
-        /// <returns>'true' if the data was successfully sent, 'false' if the client is not connected</returns>
-        public bool SendAsync(byte[] buffer, int offset, int size)
-        {
-            var data = new byte[size - offset];
-            Array.Copy(data, offset, data, 0, size);
-            return SendAsync(data);
         }
 
         /// <summary>

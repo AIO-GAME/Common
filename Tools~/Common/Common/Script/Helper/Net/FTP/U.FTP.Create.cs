@@ -36,10 +36,7 @@ namespace AIO
                 }
                 catch (WebException ex)
                 {
-#if DEBUG
-                    CS.WriteLine("{0} {2}:{3}@{1} ->\n {4}",
-                                      nameof(CreateDir), ex.Response.ResponseUri, user, pass, ex.Message);
-#endif
+                    LogFailure(nameof(CreateDir), ex);
                     return false;
                 }
             }
@@ -67,10 +64,7 @@ namespace AIO
                 }
                 catch (WebException ex)
                 {
-#if DEBUG
-                    CS.WriteLine("{0} {2}:{3}@{1} ->\n {4}",
-                                      nameof(CreateDirAsync), ex.Response.ResponseUri, user, pass, ex.Message);
-#endif
+                    LogFailure(nameof(CreateDirAsync), ex);
                     return false;
                 }
             }
@@ -99,10 +93,7 @@ namespace AIO
                 }
                 catch (WebException ex)
                 {
-#if DEBUG
-                    CS.WriteLine("{0} {2}:{3}@{1} ->\n {4}",
-                                      nameof(ReName), ex.Response.ResponseUri, user, pass, ex.Message);
-#endif
+                    LogFailure(nameof(ReName), ex);
                     return false;
                 }
             }
@@ -131,10 +122,7 @@ namespace AIO
                 }
                 catch (WebException ex)
                 {
-#if DEBUG
-                    CS.WriteLine("{0} {2}:{3}@{1} ->\n {4}",
-                                      nameof(ReNameAsync), ex.Response.ResponseUri, user, pass, ex.Message);
-#endif
+                    LogFailure(nameof(ReNameAsync), ex);
                     return false;
                 }
             }

@@ -19,7 +19,7 @@ namespace AIO
         /// <inheritdoc/> 
         public ushort[] ReadUInt16Array(bool reverse = false)
         {
-            return Arrays.GetUInt16Array(ref ReadIndex, reverse);
+            return WrittenBytes.GetUInt16Array(ref ReadIndex, reverse);
         }
 
         #endregion
@@ -36,6 +36,7 @@ namespace AIO
         /// <inheritdoc/> 
         public void WriteUInt16Array(ICollection<ushort> value, bool reverse = false)
         {
+            if (value == null) { WriteLen(-1); return; }
             WriteLen(value.Count);
             AutomaticExpansion(value.Count * 2);
             foreach (var item in value) Arrays.SetUInt16(ref WriteIndex, item, reverse);

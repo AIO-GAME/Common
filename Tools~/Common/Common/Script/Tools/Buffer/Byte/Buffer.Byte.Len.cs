@@ -1,88 +1,76 @@
-﻿#region
-
-using System;
+﻿using System;
 using System.Collections.Generic;
-
-#endregion
+using System.IO;
 
 namespace AIO
 {
+    // V1 stores the tag in the first byte, matching the IList<byte> protocol.
+    internal static class LengthPrefix
+    {
+        internal static int Size(int value)
+        {
+            if (value < -1 || value > 0x1fffffff) throw new ArgumentOutOfRangeException(nameof(value));
+            return value < 128 ? 1 : value < 16384 ? 2 : 4;
+        }
+
+        internal static int Width(byte tag)
+        {
+            if (tag >= 0x80 || tag == 0) return 1;
+            if (tag >= 0x40) return 2;
+            if (tag >= 0x20) return 4;
+            throw new InvalidDataException("Reserved length prefix.");
+        }
+
+        internal static int Read(IList<byte> bytes, ref int index, int limit, int legacyWidth = 0)
+        {
+            if ((uint)index >= (uint)limit) throw new EndOfStreamException();
+            int width = legacyWidth == 0 ? Width(bytes[index]) : legacyWidth;
+            if (width > limit - index) throw new EndOfStreamException();
+            int step = legacyWidth == 0 ? 1 : -1;
+            int position = legacyWidth == 0 ? index : index + width - 1;
+            byte tag = bytes[position];
+            if (Width(tag) != width) throw new InvalidDataException("Length tag does not match field width.");
+            int mask = width == 1 ? 0x7f : width == 2 ? 0x3f : 0x1f;
+            int value = tag == 0 ? -1 : tag & mask;
+            for (int i = 1; i < width; i++) value = (value << 8) | bytes[position += step];
+            if (Size(value) != width) throw new InvalidDataException("Noncanonical length.");
+            index += width;
+            return value;
+        }
+    }
+
     partial class BufferByte : IWriteLength, IReadLength
     {
-        /// <inheritdoc/> 
-        public int ReadLen()
+        private ArraySegment<byte> WrittenBytes => new ArraySegment<byte>(Arrays, 0, WriteIndex);
+
+        private int ReadArrayCount()
         {
-            unchecked
-            {
-                // 判定字节
-                var n = Arrays[ReadIndex] & 0xFF;
-                // 第一个字节若小于 0x20否则该字节不能表示为长度
-                if (n < 0x20) return -1;
-                // 第一个字节若大于 0x20(二进制为:0010 0000)则减去 1<<5<<(8*3)    (补3个字节位数)即为长度值 int.MaxValue - int.MinValue  
-                if (n < 0x40) return Arrays.GetInt32(ref ReadIndex) & 0x1FFFFFFF; //1 << 29 - 1 = 536870911 = 0x1FFFFFFF
-                // 第一个字节若大于 0x40(二进制为:0100 0000)则减去 1<<6<<8        (补1个字节位数)即为长度值 ushort.MaxValue - ushort.MinValue
-                if (n < 0x80) return Arrays.GetUInt16(ref ReadIndex) & 0x3FFF; //1 << 14 - 1 = 16383 = 0x3FFF
-                // 第一个字节若大于 0x80(二进制为:1000 0000)则减去 1<<7                        即为长度值 1 << 7 - 1 = 127 = 0x7F                      
-                return ReadByte() & 0x7F;
-            }
+            int next = ReadIndex;
+            int length = LengthPrefix.Read(Arrays, ref next, WriteIndex);
+            if (length > WriteIndex - next) throw new EndOfStreamException();
+            ReadIndex = next;
+            return length;
         }
 
-        /// <inheritdoc/> 
+        public int ReadLen() => LengthPrefix.Read(Arrays, ref ReadIndex, WriteIndex);
+
+        /// <summary>Reads a pre-V1 little-endian tagged field whose width is known from the enclosing format.</summary>
+        public int ReadLegacyLength(int encodedWidth)
+        {
+            if (encodedWidth != 1 && encodedWidth != 2 && encodedWidth != 4)
+                throw new ArgumentOutOfRangeException(nameof(encodedWidth));
+            return LengthPrefix.Read(Arrays, ref ReadIndex, WriteIndex, encodedWidth);
+        }
+
         public void WriteLen(int value)
         {
-            // 写入时,加上判定位表示的值 
-            if (value >= 0x20000000 || value < 0) throw new SystemException("value overflow , current max overflow = (2^29-1) ! invalid len:" + value);
-            unchecked
-            {
-                if (value < 0x80) WriteByte((byte)(value | 0x80));              // 1xx 范围0~(2^7-1)  0~(128-1)
-                else if (value < 0x4000) WriteUInt16((ushort)(value | 0x4000)); // 01x 范围0~(2^14-1) 0~(16384-1)
-                else WriteInt32(value | 0x20000000);                            // 001 范围0~(2^29-1) 0~(536870912-1)
-            }
+            AutomaticExpansion(LengthPrefix.Size(value));
+            Arrays.SetLen(ref WriteIndex, value);
         }
 
-        /// <inheritdoc/> 
-        public void WriteLen(ushort value)
-        {
-            unchecked
-            {
-                if (value < 0x80) WriteByte((byte)(value | 0x80));              // 1xx 范围0~(2^7-1)  0~(128-1)
-                else if (value < 0x4000) WriteUInt16((ushort)(value | 0x4000)); // 01x 范围0~(2^14-1) 0~(16384-1)
-                else WriteInt32(value | 0x20000000);                            // 001 范围0~(2^29-1) 0~(536870912-1)
-            }
-        }
-
-        /// <inheritdoc/> 
-        public void WriteLen(short value)
-        {
-            unchecked
-            {
-                if (value < 0) throw new SystemException("value overflow , current max overflow = (2^29-1) ! invalid len:" + value);
-                if (value < 0x80) WriteByte((byte)(value | 0x80));              // 1xx 范围0~(2^7-1)  0~(128-1)
-                else if (value < 0x4000) WriteUInt16((ushort)(value | 0x4000)); // 01x 范围0~(2^14-1) 0~(16384-1)
-                else WriteInt32((ushort)value | 0x20000000);                    // 001 范围0~(2^29-1) 0~(536870912-1)
-            }
-        }
-
-        /// <inheritdoc/> 
-        public void WriteLen(byte value)
-        {
-            unchecked
-            {
-                if (value < 0x80) WriteByte((byte)(value | 0x80)); // 1xx 范围0~(2^7-1)  0~(128-1)
-                else WriteUInt16((ushort)(value | 0x4000));        // 01x 范围0~(2^14-1) 0~(16384-1)
-            }
-        }
-
-        /// <inheritdoc/> 
-        public void WriteLen(sbyte value)
-        {
-            unchecked
-            {
-                if (value < 0) throw new SystemException("value overflow , current max overflow = (2^29-1) ! invalid len:" + value);
-                WriteByte((byte)(value | 0x80)); // 1xx 范围0~(2^7-1)  0~(128-1)
-            }
-        }
-
-
+        public void WriteLen(ushort value) => WriteLen((int)value);
+        public void WriteLen(short value) => WriteLen((int)value);
+        public void WriteLen(byte value) => WriteLen((int)value);
+        public void WriteLen(sbyte value) => WriteLen((int)value);
     }
 }

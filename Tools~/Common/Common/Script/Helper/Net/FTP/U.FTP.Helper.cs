@@ -17,6 +17,12 @@ namespace AIO
         {
             private static List<FtpWebRequest> Pool = new List<FtpWebRequest>();
 
+            [System.Diagnostics.Conditional("DEBUG")]
+            private static void LogFailure(string operation, WebException error)
+            {
+                CS.WriteLine("FTP {0} failed ({1})", operation, error.Status);
+            }
+
             private static string FixShortcuts(string remote)
             {
                 // 修复远程地址中的短划线和协议前缀

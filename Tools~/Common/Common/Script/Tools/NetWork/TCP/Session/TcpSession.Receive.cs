@@ -15,6 +15,8 @@ namespace AIO.Net
         private SocketAsyncEventArgs ReceiveEventArg;
         private bool                 Receiving;
 
+        internal virtual void OnReceiveEof() { }
+
         #region INetSession Members
 
         /// <summary>
@@ -39,7 +41,7 @@ namespace AIO.Net
                 Interlocked.Add(ref Server._bytesReceived, received);
 
                 // Call the buffer received handler
-                OnReceived(buffer, 0, received);
+                OnReceived(buffer, offset, received);
             }
 
             // Check for socket error
@@ -48,6 +50,9 @@ namespace AIO.Net
                 SendError(ec);
                 Disconnect();
             }
+
+            else if (received == 0)
+                OnReceiveEof();
 
             return received;
         }
@@ -94,7 +99,8 @@ namespace AIO.Net
                 Interlocked.Add(ref Server._bytesReceived, size);
 
                 // Call the buffer received handler
-                OnReceived(_receiveNetBuffer.Arrays, 0, _receiveNetBuffer.Capacity);
+                OnReceived(e.Buffer, e.Offset, size);
+                if (!IsConnected) return false;
 
                 // If the receive buffer is full increase its size
                 if (_receiveNetBuffer.Capacity == size)

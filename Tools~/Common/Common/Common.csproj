@@ -23,7 +23,7 @@
     <PropertyGroup Condition=" '$(Configuration)|$(Platform)' == 'Debug|AnyCPU' ">
         <DebugSymbols>true</DebugSymbols>
         <DebugType>full</DebugType>
-        <Optimize>true</Optimize>
+        <Optimize>false</Optimize>
         <OutputPath>bin\Debug\</OutputPath>
         <DefineConstants>DEBUG;TRACE</DefineConstants>
         <ErrorReport>prompt</ErrorReport>
@@ -34,9 +34,9 @@
     </PropertyGroup>
     <PropertyGroup Condition=" '$(Configuration)|$(Platform)' == 'Release|AnyCPU' ">
         <DebugType>pdbonly</DebugType>
-        <Optimize>false</Optimize>
+        <Optimize>true</Optimize>
         <OutputPath>bin\Release\</OutputPath>
-        <DefineConstants>DEBUG;TRACE</DefineConstants>
+        <DefineConstants>TRACE</DefineConstants>
         <ErrorReport>prompt</ErrorReport>
         <WarningLevel>4</WarningLevel>
         <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
@@ -828,9 +828,7 @@
         <Compile Include="Script\Tools\Array\DisplayList.cs" />
         <Compile Include="Script\Tools\Array\PageDictionary.cs" />
         <Compile Include="Script\Tools\Array\PageList.cs" />
-        <Compile Include="Script\Tools\Bean\GBean.cs" />
-        <Compile Include="Script\Tools\Bean\GBeanRegisterAttribute.cs" />
-        <Compile Include="Script\Tools\Bean\GBeanSystem.cs" />
+        <Compile Include="Script\Tools\Buffer\Array\BufferArray.cs" />
         <Compile Include="Script\Tools\Buffer\Buffer.cs" />
         <Compile Include="Script\Tools\Buffer\Buffer.Extend.cs" />
         <Compile Include="Script\Tools\Buffer\Buffer.Generics.cs" />
@@ -891,6 +889,7 @@
         <Compile Include="Script\Tools\Buffer\Ring\BufferRing.Extend.cs" />
         <Compile Include="Script\Tools\Console\ConsoleCpoy.cs" />
         <Compile Include="Script\Tools\Console\CS.cs" />
+        <Compile Include="Script\Tools\WindowsFilePath.cs" />
         <Compile Include="Script\Tools\FileCache.cs" />
         <Compile Include="Script\Tools\Generate\GenerateBuilder.cs" />
         <Compile Include="Script\Tools\Generate\ScriptTextBuilder.cs" />
@@ -926,6 +925,9 @@
         <Compile Include="Script\Tools\NetWork\Backup\INetwork.cs" />
         <Compile Include="Script\Tools\NetWork\Backup\Network.cs" />
         <Compile Include="Script\Tools\NetWork\HTTP\HttpClient.cs" />
+        <Compile Include="Script\Tools\NetWork\HTTP\HttpChunkReader.cs" />
+        <Compile Include="Script\Tools\NetWork\HTTP\HttpReceiveLimits.cs" />
+        <Compile Include="Script\Tools\NetWork\HTTP\HttpFraming.cs" />
         <Compile Include="Script\Tools\NetWork\HTTP\HttpRequest.cs" />
         <Compile Include="Script\Tools\NetWork\HTTP\HttpResponse.cs" />
         <Compile Include="Script\Tools\NetWork\HTTP\HttpServer.cs" />
@@ -939,6 +941,7 @@
         <Compile Include="Script\Tools\NetWork\NetServer.cs" />
         <Compile Include="Script\Tools\NetWork\NetSetting.cs" />
         <Compile Include="Script\Tools\NetWork\TCP\Client\TcpClient.Connect.cs" />
+        <Compile Include="Script\Tools\NetWork\TCP\TcpTextFrames.cs" />
         <Compile Include="Script\Tools\NetWork\TCP\Client\TcpClient.cs" />
         <Compile Include="Script\Tools\NetWork\TCP\Client\TcpClient.Receive.cs" />
         <Compile Include="Script\Tools\NetWork\TCP\Client\TcpClient.Send.cs" />
@@ -1113,8 +1116,7 @@
     </ItemGroup>
     <ItemGroup>
         <Reference Include="Newtonsoft.Json">
-            <HintPath Condition=" '$(NUGET_PACKAGES)' != '' ">$(NUGET_PACKAGES)\newtonsoft.json\13.0.3\lib\net45\Newtonsoft.Json.dll</HintPath>
-            <HintPath Condition=" '$(NUGET_PACKAGES)' == '' ">$(USERPROFILE)\.nuget\packages\newtonsoft.json\13.0.3\lib\net45\Newtonsoft.Json.dll</HintPath>
+            <HintPath>$(RestorePackagesPath)\newtonsoft.json\13.0.3\lib\net45\Newtonsoft.Json.dll</HintPath>
         </Reference>
         <Reference Include="System.Buffers">
             <HintPath Condition=" '$(NUGET_PACKAGES)' != '' ">$(NUGET_PACKAGES)\system.buffers\4.3.0\lib\netstandard1.1\System.Buffers.dll</HintPath>
@@ -1126,17 +1128,19 @@
         <Reference Include="System.Xml.Linq" />
         <Reference Include="Microsoft.CSharp" />
         <Reference Include="System.Net.Http" />
+        <Reference Include="System.Runtime.Serialization" />
         <Reference Include="System.Xml" />
         <None Include="app.config" />
         <Content Include="NuGet.config" />
         <Content Include="packages.config" />
     </ItemGroup>
     <ItemGroup>
+        <PackageReference Include="Newtonsoft.Json" Version="13.0.3" />
         <PackageReference Include="System.Buffers" Version="4.3.0" />
-        <PackageReference Include="System.Runtime.CompilerServices.Unsafe" Version="4.5.*">
+        <PackageReference Include="System.Runtime.CompilerServices.Unsafe" Version="4.5.3">
             <ExcludeAssets>all</ExcludeAssets>
         </PackageReference>
-        <PackageReference Include="System.Threading.Tasks.Extensions" Version="4.5.*">
+        <PackageReference Include="System.Threading.Tasks.Extensions" Version="4.5.3">
             <ExcludeAssets>all</ExcludeAssets>
         </PackageReference>
     </ItemGroup>
@@ -1172,39 +1176,8 @@
         </Content>
     </ItemGroup>
     <Import Project="$(MSBuildToolsPath)\Microsoft.CSharp.targets"/>
-    <PropertyGroup>
-        <PostBuildEvent>@set CUR_DLL=$(ProjectDir)$(OutDir)
-            @cd /d $(SolutionDir)
-            @cd ..
-            @set cur=%25cd%25\Plugins\
-            @if not exist %cur% (
-            @exit
-            )
-
-            @set dllname=$(TargetName)
-            @if exist %25CUR_DLL%25%25dllname%25.dll (
-            @copy /y /v %25CUR_DLL%25%25dllname%25.dll %25cur%25%25dllname%25.dll
-            )
-            @if exist %25CUR_DLL%25%25dllname%25.xml (
-            @copy /y /v %25CUR_DLL%25%25dllname%25.xml %25cur%25%25dllname%25.xml
-            )
-        </PostBuildEvent>
-    </PropertyGroup>
-    <PropertyGroup>
-        <PreBuildEvent>@cd /d $(SolutionDir)
-            @cd ..
-            @set cur=%25cd%25\Plugins\
-            @cd /d $(SolutionDir)
-            @cd ..
-            @set cur=%25cd%25\Plugins\
-
-            @set dllname=$(TargetName)
-            @if exist %25cur%25%25dllname%25.dll (
-            @del /s /q %25cur%25%25dllname%25.dll
-            )
-            @if exist %25cur%25%25dllname%25.xml (
-            @del /s /q %25cur%25%25dllname%25.xml
-            )
-        </PreBuildEvent>
-    </PropertyGroup>
+  <PropertyGroup>
+    <UnityPluginFolder>Plugins</UnityPluginFolder>
+  </PropertyGroup>
+  <Import Project="..\..\PublishUnity.targets" />
 </Project>

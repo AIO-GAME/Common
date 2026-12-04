@@ -64,10 +64,20 @@ namespace AIO
         }
 
         /// <inheritdoc />
-        public override void Write(IList<byte> bytes, int pos, int len) { WriteByteArray(bytes); }
+        public override void Write(IList<byte> bytes, int pos, int len)
+        {
+            Write((ICollection<byte>)bytes, pos, len);
+        }
 
         /// <inheritdoc />
-        public override void Write(ICollection<byte> bytes, int pos, int len) { WriteByteArray(bytes); }
+        public override void Write(ICollection<byte> bytes, int pos, int len)
+        {
+            if (bytes == null) throw new ArgumentNullException(nameof(bytes));
+            if ((uint)pos > (uint)bytes.Count || (uint)len > (uint)(bytes.Count - pos))
+                throw new ArgumentOutOfRangeException();
+            if (pos == 0 && len == bytes.Count) { WriteByteArray(bytes); return; }
+            WriteByteArray(new List<byte>(bytes).GetRange(pos, len));
+        }
 
         /// <inheritdoc/>
         public override string ToString()

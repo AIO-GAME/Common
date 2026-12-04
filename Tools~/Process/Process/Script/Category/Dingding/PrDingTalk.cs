@@ -93,8 +93,7 @@ namespace AIO
             /// <summary>
             /// At 类型
             /// </summary>
-            [JsonProperty(PropertyName = "at")]
-            private Hashtable TBAt;
+            [JsonProperty(PropertyName = "at")] private Hashtable TBAt;
 
             /// <summary>
             /// feedCard 类型
@@ -105,8 +104,7 @@ namespace AIO
             /// <summary>
             /// link 类型
             /// </summary>
-            [JsonProperty(PropertyName = "link")]
-            private Hashtable TBLink;
+            [JsonProperty(PropertyName = "link")] private Hashtable TBLink;
 
             /// <summary>
             /// link 类型
@@ -117,13 +115,12 @@ namespace AIO
             /// <summary>
             /// 文本类型
             /// </summary>
-            [JsonProperty(PropertyName = "text")]
-            private Hashtable TBText;
+            [JsonProperty(PropertyName = "text")] private Hashtable TBText;
 
             /// <summary>
             /// 消息类型
             /// </summary>
-            [JsonProperty(PropertyName = "msgtype"), JsonConverter(typeof(StringEnumConverter))] 
+            [JsonProperty(PropertyName = "msgtype"), JsonConverter(typeof(StringEnumConverter))]
             private MsgType Type = MsgType.empty;
 
             /// <summary>
@@ -193,10 +190,10 @@ namespace AIO
                 Type = MsgType.link;
                 TBLink = new Hashtable
                 {
-                    ["title"]      = title,
-                    ["text"]       = content,
+                    ["title"] = title,
+                    ["text"] = content,
                     ["messageUrl"] = messageUrl,
-                    ["picUrl"]     = picUrl
+                    ["picUrl"] = picUrl
                 };
             }
 
@@ -211,7 +208,7 @@ namespace AIO
                 TBMarkdown = new Hashtable
                 {
                     ["title"] = title,
-                    ["text"]  = content
+                    ["text"] = content
                 };
             }
 
@@ -223,15 +220,15 @@ namespace AIO
             /// <param name="singleTitle">单个按钮的标题</param>
             /// <param name="singleURL">点击消息跳转的URL</param>
             public void ToActionCard(
-                string title,       string content,
+                string title, string content,
                 string singleTitle, string singleURL)
             {
                 Type = MsgType.actionCard;
                 TBActionCard = new Hashtable
                 {
-                    ["title"]       = title,
-                    ["text"]        = content,
-                    ["singleURL"]   = singleURL,
+                    ["title"] = title,
+                    ["text"] = content,
+                    ["singleURL"] = singleURL,
                     ["singleTitle"] = singleTitle
                 };
             }
@@ -250,16 +247,16 @@ namespace AIO
                 Type = MsgType.actionCard;
                 TBActionCard = new Hashtable
                 {
-                    ["title"]          = title,
-                    ["text"]           = content,
-                    ["btns"]           = new List<Hashtable>(),
+                    ["title"] = title,
+                    ["text"] = content,
+                    ["btns"] = new List<Hashtable>(),
                     ["btnOrientation"] = (btnOrientation == 0 ? 0 : 1).ToString()
                 };
 
                 foreach (var item in buttons)
                     ((List<Hashtable>)TBActionCard["btns"]).Add(new Hashtable
                     {
-                        ["title"]     = item.Key,
+                        ["title"] = item.Key,
                         ["actionURL"] = item.Value
                     });
             }
@@ -284,9 +281,9 @@ namespace AIO
                 foreach (var item in links)
                     ((List<Hashtable>)TBFeedCard["links"]).Add(new Hashtable
                     {
-                        ["title"]      = item.Item1,
+                        ["title"] = item.Item1,
                         ["messageURL"] = item.Item2,
-                        ["picURL"]     = item.Item3
+                        ["picURL"] = item.Item3
                     });
             }
         }
@@ -302,17 +299,17 @@ namespace AIO
                 if (_JsonSetting is null)
                     _JsonSetting = new JsonSerializerSettings
                     {
-                        Culture                = CultureInfo.CurrentCulture,
-                        Context                = new StreamingContext(StreamingContextStates.All),
-                        Formatting             = Formatting.None,
-                        NullValueHandling      = NullValueHandling.Ignore,
-                        DateParseHandling      = DateParseHandling.DateTime,
-                        DefaultValueHandling   = DefaultValueHandling.IgnoreAndPopulate,
-                        MissingMemberHandling  = MissingMemberHandling.Ignore,
-                        ConstructorHandling    = ConstructorHandling.AllowNonPublicDefaultConstructor,
+                        Culture = CultureInfo.CurrentCulture,
+                        Context = new StreamingContext(StreamingContextStates.All),
+                        Formatting = Formatting.None,
+                        NullValueHandling = NullValueHandling.Ignore,
+                        DateParseHandling = DateParseHandling.DateTime,
+                        DefaultValueHandling = DefaultValueHandling.IgnoreAndPopulate,
+                        MissingMemberHandling = MissingMemberHandling.Ignore,
+                        ConstructorHandling = ConstructorHandling.AllowNonPublicDefaultConstructor,
                         CheckAdditionalContent = false,
-                        ReferenceLoopHandling  = ReferenceLoopHandling.Ignore,
-                        StringEscapeHandling   = StringEscapeHandling.EscapeNonAscii
+                        ReferenceLoopHandling = ReferenceLoopHandling.Ignore,
+                        StringEscapeHandling = StringEscapeHandling.EscapeNonAscii
                     };
                 return _JsonSetting;
             }

@@ -40,7 +40,8 @@ public partial class Program
             }
 
             // Multicast admin message to all sessions
-            server.Multicast(string.Concat("(admin) ", line));
+            try { server.Multicast(AIO.Net.TcpTextFrames.Encode("(admin) " + line)); }
+            catch (ArgumentOutOfRangeException) { Console.Error.WriteLine("Message exceeds 64 KiB."); }
         }
 
         // Stop the server

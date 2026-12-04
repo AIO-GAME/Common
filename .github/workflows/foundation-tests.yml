@@ -1,0 +1,41 @@
+name: Foundation tests
+on:
+  push:
+    paths: ['Tools~/**', '.github/workflows/foundation-tests.yml']
+  pull_request:
+    paths: ['Tools~/**', '.github/workflows/foundation-tests.yml']
+jobs:
+  test:
+    strategy:
+      matrix:
+        configuration: [Debug, Release]
+    runs-on: windows-latest
+    defaults:
+      run:
+        working-directory: Tools~
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: '9.0.x'
+      - run: dotnet test Test/Test.NUnit/Test.NUnit.csproj -c ${{ matrix.configuration }}
+      - name: Verify tested Common assembly
+        shell: pwsh
+        run: |
+          $config = '${{ matrix.configuration }}'
+          $built = "Common/Common/bin/$config"
+          $tested = "Test/Test.NUnit/bin/$config/net471/AIO.Common.dll"
+          if ((Get-FileHash $tested).Hash -ne (Get-FileHash "$built/AIO.Common.dll").Hash) {
+            throw "Test assembly differs from Common $config"
+          }
+          if ($config -eq 'Release') {
+            $stage = Join-Path $env:RUNNER_TEMP 'foundation-plugin'
+            dotnet msbuild Common/Common/Common.csproj -t:PublishUnityPlugin -p:Configuration=Release "-p:UnityPluginDestination=$stage"
+            if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+            foreach ($name in 'AIO.Common.dll', 'AIO.Common.xml') {
+              if ((Get-FileHash "$stage/$name").Hash -ne (Get-FileHash "$built/$name").Hash) {
+                throw "Staged $name differs from Release output"
+              }
+            }
+          }
+

@@ -26,6 +26,7 @@ namespace AIO
         /// </summary>
         public void Clear()
         {
+            System.Array.Clear(Array, 0, Offset);
             Offset = 0;
         }
 
@@ -45,7 +46,7 @@ namespace AIO
         public void Dispose()
         {
             Array = null;
-            Offset = Capacity;
+            Offset = Capacity = 0;
             IsReadOnly = false;
         }
 
@@ -54,9 +55,7 @@ namespace AIO
         /// </summary>
         public void CopyTo(T[] array, int index)
         {
-            if (index > Offset || index < 0) return;
-            var len = array.Length > Offset ? Offset : array.Length;
-            System.Array.Copy(Array, index, array, 0, len);
+            System.Array.Copy(Array, 0, array, index, Offset);
         }
 
         /// <summary>
@@ -118,7 +117,7 @@ namespace AIO
         /// </summary>
         public void Swap(int A, int B)
         {
-            (Array[A], Array[B]) = (Array[B], Array[A]);
+            (this[A], this[B]) = (this[B], this[A]);
         }
     }
 
@@ -197,12 +196,15 @@ namespace AIO
         /// <summary>
         /// 扩大容量
         /// </summary>
-        private void UpStepCapacity()
+        private void EnsureRoom(int count)
         {
-            Capacity <<= 1;
-            var Temp = new T[Capacity];
-            System.Array.Copy(Array, 0, Temp, 0, Array.Length);
-            Array = Temp;
+            int required = checked(Offset + count);
+            if (required <= Capacity) return;
+            int capacity = Math.Max(required, Capacity > int.MaxValue / 2 ? required : Capacity * 2);
+            var items = new T[capacity];
+            System.Array.Copy(Array, 0, items, 0, Offset);
+            Array = items;
+            Capacity = capacity;
         }
 
         /// <summary>
@@ -210,7 +212,7 @@ namespace AIO
         /// </summary>
         private void Set(T Obj, int Index)
         {
-            if (Index > Offset || Index < 0)
+            if (Index >= Offset || Index < 0)
                 throw new IndexOutOfRangeException();
             Array[Index] = Obj;
         }
@@ -220,7 +222,7 @@ namespace AIO
         /// </summary>
         private T Get(in int Index)
         {
-            if (Index > Offset || Index < 0)
+            if (Index >= Offset || Index < 0)
                 throw new IndexOutOfRangeException();
             else return Array[Index];
         }
@@ -230,7 +232,7 @@ namespace AIO
         /// </summary>
         private void Set(T Obj, in long Index)
         {
-            if (Index > Offset || Index < 0)
+            if (Index >= Offset || Index < 0)
                 throw new IndexOutOfRangeException();
             else Array[Index] = Obj;
         }
@@ -240,7 +242,7 @@ namespace AIO
         /// </summary>
         private T Get(in long Index)
         {
-            if (Index > Offset || Index < 0)
+            if (Index >= Offset || Index < 0)
                 throw new IndexOutOfRangeException();
             return Array[Index];
         }
@@ -278,7 +280,7 @@ namespace AIO
         /// </summary>
         public void Add(T Obj)
         {
-            if (Offset >= Capacity) UpStepCapacity();
+            EnsureRoom(1);
             Array[Offset++] = Obj;
         }
 
@@ -297,7 +299,7 @@ namespace AIO
         public void Add(params T[] Objs)
         {
             // 如果为负数 则说明剩余长度不够 如果为正数 说明长度足以容纳
-            if (Capacity - Offset - Objs.Length < 0) UpStepCapacity();
+            EnsureRoom(Objs.Length);
             foreach (var item in Objs)
                 Array[Offset++] = item;
         }
@@ -310,7 +312,8 @@ namespace AIO
             // 如果为负数 则说明剩余长度不够 如果为正数 说明长度足以容纳
             if (Objs == null) throw new ArgumentNullException($"Buffer Array Insert Obj is null!");
 
-            if (Capacity - Offset - Objs.Count < 0) UpStepCapacity();
+            if (ReferenceEquals(this, Objs)) { Add(ToArray()); return; }
+            EnsureRoom(Objs.Count);
             foreach (var item in Objs)
                 Array[Offset++] = item;
         }
@@ -334,8 +337,9 @@ namespace AIO
         public void Insert(int Index, T Obj)
         {
             if (Index > Offset || Index < 0) throw new IndexOutOfRangeException($"Buffer Array Insert Index Out of!");
-            if (Offset >= Capacity) UpStepCapacity();
-            System.Array.Copy(Array, Index, Array, Index + 1, Offset++);
+            EnsureRoom(1);
+            System.Array.Copy(Array, Index, Array, Index + 1, Offset - Index);
+            Offset++;
             Array[Index] = Obj;
         }
 
@@ -345,10 +349,11 @@ namespace AIO
         public void Insert(int Index, params T[] Obj)
         {
             if (Index > Offset || Index < 0) throw new IndexOutOfRangeException($"Buffer Array Insert Index Out of!");
-            if (Offset + Obj.Length >= Capacity) UpStepCapacity();
-            System.Array.Copy(Array, Index, Array, Index + Obj.Length, Offset++);
-            foreach (var item in Obj) Array[Index++] = item;
-            Offset += Obj.Length - 1;
+            if (Obj == null) throw new ArgumentNullException(nameof(Obj));
+            EnsureRoom(Obj.Length);
+            System.Array.Copy(Array, Index, Array, Index + Obj.Length, Offset - Index);
+            System.Array.Copy(Obj, 0, Array, Index, Obj.Length);
+            Offset += Obj.Length;
         }
 
         /// <summary>
@@ -359,11 +364,9 @@ namespace AIO
             if (Index > Offset || Index < 0) throw new IndexOutOfRangeException($"Buffer Array Insert Index Out of!");
             if (Obj == null) throw new ArgumentNullException($"Buffer Array Insert Obj is null!");
 
-            if (Offset + Obj.Count >= Capacity) UpStepCapacity();
-            System.Array.Copy(Array, Index, Array, Index + Obj.Count, Offset++);
-            foreach (var item in Obj)
-                Array[Index++] = item;
-            Offset += Obj.Count - 1;
+            var values = new T[Obj.Count];
+            Obj.CopyTo(values, 0);
+            Insert(Index, values);
         }
 
         #endregion
@@ -383,15 +386,7 @@ namespace AIO
         /// </summary>
         private int IndexOf(T Obj, int offset)
         {
-            if (Obj == null) throw new ArgumentNullException($"Buffer Array IndexOf Obj is null!");
-            for (var i = offset; i < Offset; i++)
-            {
-                if (Obj.Equals(Array[i]))
-                    return i;
-            }
-
-            if (Offset == 0) return -1;
-            throw new IndexOutOfRangeException($"Buffer Array IndexOf Index Out of!");
+            return System.Array.IndexOf(Array, Obj, offset, Offset - offset);
         }
 
         #endregion
@@ -403,7 +398,6 @@ namespace AIO
         /// </summary>
         public bool Remove(T Obj)
         {
-            if (Obj == null) throw new IndexOutOfRangeException($"Buffer Array Remove Index Out of!");
             int i = IndexOf(Obj, 0);
             if (i < 0) return false;
             RemoveAt(i);
@@ -416,9 +410,10 @@ namespace AIO
         public T RemoveAt(int Index)
         {
             if (Index >= Offset || Index < 0) return default;
-            T localObject = this[Offset]; //获取本地变量
-            System.Array.Copy(Array, Index + 1, Array, Index, Offset-- - Index);
-            return localObject;
+            T removed = Array[Index];
+            System.Array.Copy(Array, Index + 1, Array, Index, Offset - Index - 1);
+            Array[--Offset] = default;
+            return removed;
         }
 
         /// <summary>
@@ -426,8 +421,8 @@ namespace AIO
         /// </summary>
         void IList<T>.RemoveAt(int Index)
         {
-            if (Index >= Offset || Index < 0) return;
-            System.Array.Copy(Array, Index + 1, Array, Index, Offset-- - Index);
+            if ((uint)Index >= (uint)Offset) throw new ArgumentOutOfRangeException(nameof(Index));
+            RemoveAt(Index);
         }
 
         /// <summary>
@@ -443,9 +438,7 @@ namespace AIO
         /// </summary>
         public T RemoveLast()
         {
-            T localObject = this[--Offset];
-            Array[Offset] = default;
-            return localObject;
+            return RemoveAt(Offset - 1);
         }
 
         #endregion

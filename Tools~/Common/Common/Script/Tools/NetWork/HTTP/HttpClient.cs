@@ -1,6 +1,7 @@
 ﻿#region
 
 using System.Net;
+using System.Collections.Generic;
 
 #endregion
 
@@ -12,6 +13,15 @@ namespace AIO.Net
     /// <remarks>Thread-safe.</remarks>
     public class HttpClient : TcpClient
     {
+        private volatile HttpReceiveLimits receiveLimits = HttpReceiveLimits.Default;
+
+        /// <summary>Limits applied when the first byte of each incoming response is received.</summary>
+        public HttpReceiveLimits ReceiveLimits
+        {
+            get => receiveLimits;
+            set => receiveLimits = value ?? throw new System.ArgumentNullException(nameof(value));
+        }
+
         /// <summary>
         /// Initialize HTTP client with a given IP address and port number
         /// </summary>
@@ -80,9 +90,29 @@ namespace AIO.Net
         /// </summary>
         /// <param name="request">HTTP request</param>
         /// <returns>Size of sent data</returns>
+        /// <remarks>Returns zero while an earlier asynchronous write is pending. Use SendRequestAsync
+        /// to queue another request in that case.</remarks>
         public long SendRequest(HttpRequest request)
         {
-            return Send(request.Cache.Arrays, request.Cache.Offset, request.Cache.Count);
+            lock (SendLock)
+            {
+                var data = request.Cache;
+                int length = data.Count;
+                int start = data.Offset;
+                byte[] buffer = data.Arrays;
+                // A direct socket write cannot pass already queued HTTP bytes.
+                if (!IsConnected || length == 0 || BytesPending > 0 || BytesSending > 0) return 0;
+                var pending = Track(request);
+                int sent = 0;
+                try
+                {
+                    return sent = HttpFraming.SendAll(buffer, start, length, Send, Disconnect);
+                }
+                finally
+                {
+                    if (sent < length) Untrack(pending);
+                }
+            }
         }
 
         /// <summary>
@@ -92,7 +122,7 @@ namespace AIO.Net
         /// <returns>Size of sent data</returns>
         public long SendRequestBody(string body)
         {
-            return Send(body);
+            return SendRequestBody(System.Text.Encoding.UTF8.GetBytes(body ?? string.Empty));
         }
 
         /// <summary>
@@ -102,7 +132,7 @@ namespace AIO.Net
         /// <returns>Size of sent data</returns>
         public long SendRequestBody(byte[] buffer)
         {
-            return Send(buffer);
+            return buffer == null ? 0 : SendRequestBody(buffer, 0, buffer.Length);
         }
 
         /// <summary>
@@ -114,7 +144,12 @@ namespace AIO.Net
         /// <returns>Size of sent data</returns>
         public long SendRequestBody(byte[] buffer, long offset, long size)
         {
-            return Send(buffer, (int)offset, (int)size);
+            HttpFraming.ValidateSlice(buffer, offset, size);
+            lock (SendLock)
+            {
+                if (!IsConnected || BytesPending > 0 || BytesSending > 0) return 0;
+                return HttpFraming.SendAll(buffer, (int)offset, (int)size, Send, Disconnect);
+            }
         }
 
         /// <summary>
@@ -133,7 +168,15 @@ namespace AIO.Net
         /// <returns>'true' if the current HTTP request was successfully sent, 'false' if the session is not connected</returns>
         public bool SendRequestAsync(HttpRequest request)
         {
-            return SendAsync(request.Cache.Arrays, request.Cache.Offset, request.Cache.Count);
+            lock (SendLock)
+            {
+                var data = request.Cache;
+                if (!IsConnected || data.Count == 0) return IsConnected;
+                var pending = Track(request);
+                bool accepted = false;
+                try { return accepted = SendAsync(data.Arrays, data.Offset, data.Count); }
+                finally { if (!accepted) Untrack(pending); }
+            }
         }
 
         /// <summary>
@@ -143,7 +186,7 @@ namespace AIO.Net
         /// <returns>'true' if the HTTP request body was successfully sent, 'false' if the session is not connected</returns>
         public bool SendRequestBodyAsync(string body)
         {
-            return SendAsync(body);
+            return SendRequestBodyAsync(System.Text.Encoding.UTF8.GetBytes(body ?? string.Empty));
         }
 
         /// <summary>
@@ -165,6 +208,7 @@ namespace AIO.Net
         /// <returns>'true' if the HTTP request body was successfully sent, 'false' if the session is not connected</returns>
         public bool SendRequestBodyAsync(byte[] buffer, int offset, int size)
         {
+            HttpFraming.ValidateSlice(buffer, offset, size);
             return SendAsync(buffer, offset, size);
         }
 
@@ -172,53 +216,100 @@ namespace AIO.Net
 
         #region Session handlers
 
+        private bool notifying;
+        private readonly LinkedList<bool> pendingHeads = new LinkedList<bool>();
+
+        private LinkedListNode<bool> Track(HttpRequest request)
+        {
+            lock (pendingHeads) return pendingHeads.AddLast(request.Method == "HEAD");
+        }
+
+        private void Untrack(LinkedListNode<bool> node)
+        {
+            lock (pendingHeads)
+                if (node.List != null) pendingHeads.Remove(node);
+        }
+        private bool peerClosed;
+
+        internal override void OnReceiveEof(bool asynchronous)
+        {
+            peerClosed = true;
+            try
+            {
+                if (asynchronous) DisconnectAsync();
+                else Disconnect();
+            }
+            finally { peerClosed = false; }
+        }
+
         /// <inheritdoc />
         protected override void OnReceived(byte[] buffer, int offset, int size)
         {
-            // Receive HTTP response header
-            if (Response.IsPendingHeader())
+            int end = offset + size;
+            while (offset < end)
             {
-                if (Response.ReceiveHeader(buffer, offset, size))
+                if (Response.IsPendingHeader())
+                {
+                    bool head;
+                    lock (pendingHeads) head = pendingHeads.First?.Value == true;
+                    if (!Response.ReceiveHeader(buffer, ref offset, end, head, ReceiveLimits))
+                    {
+                        if (Response.IsErrorSet)
+                        {
+                            Notify("Invalid HTTP response!");
+                            Disconnect();
+                        }
+                        return;
+                    }
+                    if (Response.Status == 101 || Response.Status >= 200)
+                    {
+                        lock (pendingHeads)
+                            if (pendingHeads.Count > 0) pendingHeads.RemoveFirst();
+                    }
                     OnReceivedResponseHeader(Response);
-
-                size = 0;
+                    if (!IsConnected) return;
+                }
+                if (!Response.ReceiveBody(buffer, ref offset, end))
+                {
+                    if (Response.IsErrorSet)
+                    {
+                        Notify("Invalid or oversized HTTP response body.");
+                        Disconnect();
+                    }
+                    return;
+                }
+                Notify(null);
+                if (!IsConnected) return;
             }
+        }
 
-            // Check for HTTP response error
-            if (Response.IsErrorSet)
+        private void Notify(string error)
+        {
+            notifying = true;
+            try
             {
-                OnReceivedResponseError(Response, "Invalid HTTP response!");
-                Response.Clear();
-                Disconnect();
-                return;
+                if (error == null) OnReceivedResponse(Response);
+                else OnReceivedResponseError(Response, error);
             }
-
-            // Receive HTTP response body
-            if (Response.ReceiveBody(buffer, offset, size))
+            finally
             {
-                OnReceivedResponse(Response);
                 Response.Clear();
-                return;
-            }
-
-            // Check for HTTP response error
-            if (Response.IsErrorSet)
-            {
-                OnReceivedResponseError(Response, "Invalid HTTP response!");
-                Response.Clear();
-                Disconnect();
+                notifying = false;
             }
         }
 
         /// <inheritdoc />
         protected override void OnDisconnected()
         {
-            // Receive HTTP response body
-            if (Response.IsPendingBody())
+            lock (pendingHeads) pendingHeads.Clear();
+            if (notifying || Response.Cache.Count == 0) return;
+            if (peerClosed && Response.FinishAtEof())
             {
-                OnReceivedResponse(Response);
-                Response.Clear();
+                Notify(null);
+                return;
             }
+            Response.MarkIncomplete();
+            Notify("Incomplete HTTP response.");
         }
 
         /// <summary>

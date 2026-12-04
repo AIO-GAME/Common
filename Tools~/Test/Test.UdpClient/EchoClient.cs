@@ -47,7 +47,7 @@ public class EchoClient : UdpClient
 
     protected override void OnReceived(EndPoint endpoint, byte[] buffer, int offset, int size)
     {
-        Console.WriteLine("Incoming: " + AHelper.Binary.Deserialize<string>(buffer));
+        Console.WriteLine("Incoming: " + Encoding.UTF8.GetString(buffer, offset, size));
 
         // Continue receive datagrams
         ReceiveAsync();

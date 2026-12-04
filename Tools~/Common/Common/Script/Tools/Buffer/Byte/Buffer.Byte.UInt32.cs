@@ -19,7 +19,7 @@ namespace AIO
         /// <inheritdoc/> 
         public uint[] ReadUInt32Array(bool reverse = false)
         {
-            return Arrays.GetUInt32Array(ref ReadIndex, reverse);
+            return WrittenBytes.GetUInt32Array(ref ReadIndex, reverse);
         }
 
         #endregion
@@ -36,6 +36,7 @@ namespace AIO
         /// <inheritdoc/> 
         public void WriteUInt32Array(ICollection<uint> value, bool reverse = false)
         {
+            if (value == null) { WriteLen(-1); return; }
             WriteLen(value.Count);
             AutomaticExpansion(value.Count * 4);
             foreach (var item in value) Arrays.SetUInt32(ref WriteIndex, item, reverse);

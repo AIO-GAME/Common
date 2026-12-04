@@ -12,7 +12,7 @@ namespace AIO
         public sbyte ReadSbyte() { return (sbyte)Arrays[ReadIndex++]; }
 
         /// <inheritdoc/> 
-        public sbyte[] ReadSbyteArray(bool reverse = false) { return Arrays.GetSByteArray(ref ReadIndex, reverse); }
+        public sbyte[] ReadSbyteArray(bool reverse = false) { return WrittenBytes.GetSByteArray(ref ReadIndex, reverse); }
 
         /// <inheritdoc/> 
         public void WriteSbyte(sbyte value)
@@ -24,7 +24,8 @@ namespace AIO
         /// <inheritdoc/> 
         public void WriteSbyteArray(ICollection<sbyte> value, bool reverse = false)
         {
-            AutomaticExpansion(value.Count);
+            if (value == null) { WriteLen(-1); return; }
+            AutomaticExpansion(checked(value.Count + LengthPrefix.Size(value.Count)));
             Arrays.SetSByteArray(ref WriteIndex, value, reverse);
         }
     }

@@ -14,7 +14,10 @@ namespace AIO
         #region IReadData Members
 
         /// <inheritdoc/> 
-        public string ReadString(bool reverse = false) { return Arrays.GetString(ref ReadIndex, Encoding, reverse); }
+        public string ReadString(bool reverse = false) {
+            var bytes = ReadByteArray(reverse);
+            return bytes == null ? null : Encoding.GetString(bytes);
+        }
 
         #endregion
 

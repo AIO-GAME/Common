@@ -3,7 +3,9 @@
 using System;
 using System.Collections.Generic;
 using System.IO;
+using System.Diagnostics;
 using System.Threading;
+using System.Text.RegularExpressions;
 
 #endregion
 
@@ -20,37 +22,80 @@ namespace AIO
         #region Delegates
 
         /// <summary>
-        /// 
+        /// Processes a file synchronously during registration, reload, or maintenance.
         /// </summary>
+        /// <remarks>Different registrations can invoke a shared handler concurrently.
+        /// Call Add on the supplied cache before returning so the write is associated with this registration.</remarks>
         public delegate bool InsertHandler(FileCache cache, string key, byte[] value, TimeSpan timeout);
 
         #endregion
 
         private readonly ReaderWriterLockSlim                _lockEx;
         private          Dictionary<string, MemCacheEntry>   EntriesByKey;
-        private          Dictionary<string, HashSet<string>> EntriesByPath;
+        // InsertHandler is synchronous and may call Add on the supplied cache.
+        // Bind writes on this thread to the registration that initiated the callback.
+        [ThreadStatic] private static PendingInsert pendingInsert;
+
+        private sealed class PendingInsert
+        {
+            internal FileCacheEntry Entry;
+            internal string Key, Path;
+            internal bool RequireOwner, Published;
+        }
+
+        private readonly object watchLock = new object();
+        private static readonly bool IgnorePathCase = Path.DirectorySeparatorChar == '\\';
+        private static readonly StringComparer PathComparer = IgnorePathCase ? StringComparer.OrdinalIgnoreCase : StringComparer.Ordinal;
+        private readonly Dictionary<string, FileCacheEntry> owners = new Dictionary<string, FileCacheEntry>();
         private          Dictionary<string, FileCacheEntry>  PathsByKey;
 
         /// <summary>
         /// 
         /// </summary>
-        public FileCache()
+        public FileCache() : this(CreateClock()) { }
+
+        private static Func<TimeSpan> CreateClock()
         {
+            var clock = Stopwatch.StartNew();
+            return () => clock.Elapsed;
+        }
+
+        private readonly Func<TimeSpan> elapsed;
+
+        /// <summary>Create a cache with a monotonic elapsed-time source.</summary>
+        public FileCache(Func<TimeSpan> elapsed)
+        {
+            this.elapsed = elapsed ?? throw new ArgumentNullException(nameof(elapsed));
             _lockEx       = new ReaderWriterLockSlim();
             EntriesByKey  = new Dictionary<string, MemCacheEntry>();
-            EntriesByPath = new Dictionary<string, HashSet<string>>();
-            PathsByKey    = new Dictionary<string, FileCacheEntry>();
+            PathsByKey    = new Dictionary<string, FileCacheEntry>(PathComparer);
         }
 
         /// <summary>
         /// Is the file cache empty?
         /// </summary>
-        public bool Empty => EntriesByKey.Count == 0;
+        public bool Empty => Size == 0;
 
         /// <summary>
         /// Get the file cache size
         /// </summary>
-        public int Size => EntriesByKey.Count;
+        public int Size
+        {
+            get
+            {
+                using (new LockWrite(_lockEx))
+                {
+                    var now = elapsed();
+                    List<string> expired = null;
+                    foreach (var entry in EntriesByKey)
+                        if (entry.Value.Expired(now))
+                            (expired ??= new List<string>()).Add(entry.Key);
+                    if (expired != null)
+                        foreach (var key in expired) EntriesByKey.Remove(key);
+                    return EntriesByKey.Count;
+                }
+            }
+        }
 
         /// <summary>
         /// Add a new cache value with the given timeout into the file cache
@@ -61,16 +106,29 @@ namespace AIO
         /// <returns>'true' if the cache value was added, 'false' if the given key was not added</returns>
         public bool Add(string key, byte[] value, TimeSpan timeout = new TimeSpan())
         {
-            using (new LockWrite(_lockEx))
+            var pending = pendingInsert;
+            if (pending != null && ReferenceEquals(pending.Entry.Cache, this))
             {
-                // Try to find and remove the previous key
-                EntriesByKey.Remove(key);
-
-                // Update the cache entry
-                EntriesByKey.Add(key, new MemCacheEntry(value, timeout));
-
-                return true;
+                lock (watchLock)
+                {
+                    if (!pending.Entry.CanPublish(pending.Key, pending.RequireOwner)) return false;
+                    Store(key, value, timeout);
+                    if (key == pending.Key)
+                    {
+                        pending.Entry.Claim(key, pending.Path);
+                        pending.Published = true;
+                    }
+                    return true;
+                }
             }
+            Store(key, value, timeout);
+            return true;
+        }
+
+        private void Store(string key, byte[] value, TimeSpan timeout)
+        {
+            using (new LockWrite(_lockEx))
+                EntriesByKey[key] = new MemCacheEntry(value, timeout, elapsed());
         }
 
         /// <summary>
@@ -82,16 +140,8 @@ namespace AIO
         /// <returns>'true' if the cache value was added, 'false' if the given key was not added</returns>
         public bool Add<T>(string key, T value, TimeSpan timeout = new TimeSpan())
         {
-            using (new LockWrite(_lockEx))
-            {
-                // Try to find and remove the previous key
-                EntriesByKey.Remove(key);
-
-                // Update the cache entry
-                EntriesByKey.Add(key, new MemCacheEntry<T>(value, timeout));
-
-                return true;
-            }
+            if (timeout < TimeSpan.Zero) throw new ArgumentOutOfRangeException(nameof(timeout));
+            return Add(key, AHelper.Binary.Serialize(value), timeout);
         }
 
         /// <summary>
@@ -101,12 +151,37 @@ namespace AIO
         /// <returns>'true' and cache value if the cache value was found, 'false' if the given key was not found</returns>
         public Tuple<bool, byte[]> Get(string key)
         {
+            MemCacheEntry entry;
             using (new LockRead(_lockEx))
             {
-                // Try to find the given key
-                return !EntriesByKey.TryGetValue(key, out var cacheValue)
-                    ? Tuple.Create(false, Array.Empty<byte>())
-                    : Tuple.Create(true, cacheValue.Value);
+                if (!EntriesByKey.TryGetValue(key, out entry)) return Tuple.Create(false, Array.Empty<byte>());
+                if (!entry.Expired(elapsed())) return Tuple.Create(true, entry.Value);
+            }
+            using (new LockWrite(_lockEx))
+            {
+                // A writer may have replaced this key while we changed locks.
+                if (EntriesByKey.TryGetValue(key, out var current) && ReferenceEquals(entry, current))
+                    EntriesByKey.Remove(key);
+            }
+            return Tuple.Create(false, Array.Empty<byte>());
+        }
+
+        // Only an exact key previously indexed by a watcher can trigger a disk read.
+        internal Tuple<bool, byte[]> GetRegisteredFile(string key)
+        {
+            var hit = Get(key);
+            if (hit.Item1) return hit;
+            FileCacheEntry owner;
+            lock (watchLock)
+                if (!owners.TryGetValue(key, out owner)) return Get(key);
+            lock (owner.Work)
+            {
+                hit = Get(key);
+                if (hit.Item1) return hit;
+                if (!owner.Reload(key)) return Get(key);
+                // Return the freshly published value even for an extremely short TTL.
+                using (new LockRead(_lockEx))
+                    return EntriesByKey.TryGetValue(key, out var fresh) ? Tuple.Create(true, fresh.Value) : hit;
             }
         }
 
@@ -117,13 +192,9 @@ namespace AIO
         /// <returns>'true' and cache value if the cache value was found, 'false' if the given key was not found</returns>
         public Tuple<bool, T> Get<T>(string key)
         {
-            using (new LockRead(_lockEx))
-            {
-                // Try to find the given key
-                return !EntriesByKey.TryGetValue(key, out var cacheValue)
-                    ? Tuple.Create(false, default(T))
-                    : Tuple.Create(true, AHelper.Binary.Deserialize<T>(cacheValue.Value));
-            }
+            var result = Get(key);
+            return result.Item1 ? Tuple.Create(true, AHelper.Binary.Deserialize<T>(result.Item2))
+                                : Tuple.Create(false, default(T));
         }
 
         /// <summary>
@@ -141,122 +212,414 @@ namespace AIO
 
         #region Nested type: FileCacheEntry
 
-        private class FileCacheEntry
+        private sealed class FileCacheEntry : IDisposable
         {
-            private readonly InsertHandler     _handler;
-            private readonly string            _path;
-            private readonly string            _prefix;
-            private readonly TimeSpan          _timespan;
-            private readonly FileSystemWatcher _watcher;
+            private readonly FileCache cache;
+            private readonly string root;
+            private readonly string rootPrefix;
+            private string physicalRootPrefix;
+            private readonly string prefix;
+            private readonly Regex filter;
+            private readonly TimeSpan timeout;
+            private readonly InsertHandler handler;
+            private readonly FileSystemWatcher watcher;
+            // One maintenance timer per registration, including during event storms.
+            private const int PeriodMs = 300000;
+            private const int MaxRetries = 5;
+            private readonly Timer maintenance;
+            private bool scheduled, forceScan, rescan;
+            private int attempts;
+            internal readonly Dictionary<string, string> Files = new Dictionary<string, string>();
+            // Includes shadowed files whose stamps are still local to this registration.
+            // Work serializes updates and allows a directory's descendants to be found by prefix.
+            private readonly SortedSet<string> indexedKeys = new SortedSet<string>(StringComparer.Ordinal);
+            private readonly Dictionary<string, (long Length, DateTime Written)> stamps =
+                new Dictionary<string, (long, DateTime)>();
 
-            public FileCacheEntry(FileCache     cache,
-                                  string        prefix,
-                                  string        path,
-                                  string        filter,
-                                  InsertHandler handler,
-                                  TimeSpan      timespan)
+            internal FileCacheEntry(FileCache cache, string root, string prefix, string pattern, TimeSpan timeout, InsertHandler handler)
             {
-                _prefix   = prefix;
-                _path     = path;
-                _handler  = handler;
-                _timespan = timespan;
-                _watcher  = new FileSystemWatcher();
-
-                // Start the filesystem watcher
-                StartWatcher(cache, path, filter);
+                this.cache = cache;
+                this.root = root;
+                rootPrefix = root.TrimEnd(Path.DirectorySeparatorChar) + Path.DirectorySeparatorChar;
+                this.prefix = (prefix ?? "").TrimEnd('/') + "/";
+                this.timeout = timeout;
+                this.handler = handler;
+                // Match the basename in both scans and events. Observe directories even
+                // when their names do not match, so moving a subtree updates its files.
+                pattern = string.IsNullOrEmpty(pattern) || pattern == "*.*" ? "*" : pattern;
+                string expression = Regex.Escape(pattern).Replace("\\*", ".*").Replace("\\?", ".");
+                filter = new Regex("\\A" + expression + "\\z", RegexOptions.Singleline | RegexOptions.CultureInvariant |
+                    (IgnorePathCase ? RegexOptions.IgnoreCase : RegexOptions.None), TimeSpan.FromSeconds(1));
+                watcher = new FileSystemWatcher(root, "*")
+                {
+                    IncludeSubdirectories = true,
+                    NotifyFilter = NotifyFilters.FileName | NotifyFilters.DirectoryName | NotifyFilters.LastWrite | NotifyFilters.Size
+                };
+                maintenance = new Timer(_ => Maintain(), null, Timeout.Infinite, Timeout.Infinite);
+                watcher.Error += (sender, e) =>
+                {
+                    lock (Work)
+                        if (Current) Schedule(true);
+                };
+                watcher.Created += (sender, e) => Changed(e.FullPath);
+                watcher.Changed += (sender, e) => Changed(e.FullPath);
+                watcher.Deleted += (sender, e) => Changed(e.FullPath);
+                watcher.Renamed += (sender, e) => Changed(e.FullPath, e.OldFullPath);
             }
 
-            private void StartWatcher(FileCache cache, string path, string filter)
-            {
-                var entry = this;
+            internal readonly object Work = new object();
+            internal FileCache Cache => cache;
 
-                // Initialize a new filesystem watcher
-                _watcher.Created               += (sender, e) => OnCreated(sender, e, cache, entry);
-                _watcher.Changed               += (sender, e) => OnChanged(sender, e, cache, entry);
-                _watcher.Deleted               += (sender, e) => OnDeleted(sender, e, cache, entry);
-                _watcher.Renamed               += (sender, e) => OnRenamed(sender, e, cache, entry);
-                _watcher.Path                  =  path;
-                _watcher.IncludeSubdirectories =  true;
-                _watcher.Filter                =  filter;
-                _watcher.NotifyFilter          =  NotifyFilters.FileName | NotifyFilters.LastWrite;
-                _watcher.EnableRaisingEvents   =  true;
+            // Registration and key ownership are protected by watchLock. Inventory,
+            // stamps and timer scheduling are serialized only within this registration.
+            private bool Current
+            {
+                get { lock (cache.watchLock) return IsCurrent(); }
             }
 
-            public void StopWatcher() { _watcher.Dispose(); }
+            private bool IsCurrent() => cache.PathsByKey.TryGetValue(root, out var entry) && ReferenceEquals(this, entry);
 
-            private static bool IsDirectory(string path)
+            internal bool CanPublish(string key, bool requireOwner) =>
+                IsCurrent() && (!requireOwner || (cache.owners.TryGetValue(key, out var owner) && ReferenceEquals(owner, this)));
+
+            internal void Claim(string key, string path)
             {
-                try
+                if (cache.owners.TryGetValue(key, out var previous) && !ReferenceEquals(previous, this))
+                    previous.Files.Remove(key);
+                cache.owners[key] = this;
+                Files[key] = path;
+                indexedKeys.Add(key);
+            }
+
+            private string Key(string path) => prefix + path.Substring(root.Length).TrimStart(Path.DirectorySeparatorChar)
+                                                               .Replace(Path.DirectorySeparatorChar, '/');
+
+            // Inspect components from the registration root towards the leaf, so an
+            // already excluded directory is never traversed to inspect a child.
+            private bool TryInspect(string path, out FileAttributes attributes)
+            {
+                attributes = default;
+                var comparison = IgnorePathCase ? StringComparison.OrdinalIgnoreCase : StringComparison.Ordinal;
+                if (!PathComparer.Equals(path, Path.GetFullPath(path)) ||
+                    (!PathComparer.Equals(path, root) && !path.StartsWith(rootPrefix, comparison))) return false;
+                string component = root;
+                while (true)
                 {
-                    // Skip directory updates
-                    if (File.GetAttributes(path).HasFlag(FileAttributes.Directory))
-                        return true;
+                    attributes = File.GetAttributes(component);
+                    if ((attributes & FileAttributes.ReparsePoint) != 0)
+                    {
+                        RemoveTree(Key(component));
+                        return false;
+                    }
+                    if (component.Length == path.Length) return true;
+                    int next = path.IndexOf(Path.DirectorySeparatorChar, component.Length + 1);
+                    component = next < 0 ? path : path.Substring(0, next);
                 }
-                catch (Exception)
+            }
+
+            private sealed class Inventory : IDisposable
+            {
+                private string first;
+                private readonly Stack<IEnumerator<string>> directories = new Stack<IEnumerator<string>>();
+                internal readonly HashSet<string> Seen = new HashSet<string>();
+                internal bool Complete = true, Readable = true, Accepted = true;
+
+                internal Inventory(string root) { first = root; }
+                internal bool HasWork => first != null || directories.Count > 0;
+                internal void Enter(string path) => directories.Push(Directory.EnumerateFileSystemEntries(path).GetEnumerator());
+
+                internal string Next()
                 {
-                    // 
+                    if (first != null)
+                    {
+                        var path = first;
+                        first = null;
+                        return path;
+                    }
+                    var children = directories.Peek();
+                    try
+                    {
+                        if (children.MoveNext()) return children.Current;
+                    }
+                    catch (IOException) { Complete = Readable = false; }
+                    catch (UnauthorizedAccessException) { Complete = Readable = false; }
+                    directories.Pop().Dispose();
+                    return null;
                 }
 
+                public void Dispose()
+                {
+                    while (directories.Count > 0) directories.Pop().Dispose();
+                }
+            }
+
+            private Inventory inventory;
+            private const int BatchSize = 64;
+
+            internal bool Start()
+            {
+                if (!TryInspect(root, out var attr) || (attr & FileAttributes.Directory) == 0) return false;
+                if (IgnorePathCase) physicalRootPrefix = WindowsFilePath.DirectoryPrefix(root);
+                lock (cache.watchLock)
+                {
+                    if (!IsCurrent()) return false;
+                    watcher.EnableRaisingEvents = true;
+                    maintenance.Change(PeriodMs, Timeout.Infinite);
+                }
+                using (var scan = new Inventory(root))
+                {
+                    while (Current && scan.HasWork) VisitBatch(scan);
+                    if (!Current) return false;
+                    Finish(scan);
+                    if (!scan.Readable) Schedule(false);
+                    return scan.Accepted;
+                }
+            }
+
+            private void VisitBatch(Inventory scan)
+            {
+                for (int n = 0; n < BatchSize && scan.HasWork && Current; n++)
+                {
+                    var path = scan.Next();
+                    if (path == null) continue;
+                    try
+                    {
+                        if (!TryInspect(path, out var attr)) continue;
+                        if ((attr & FileAttributes.Directory) != 0)
+                        {
+                            scan.Enter(path);
+                            continue;
+                        }
+                        if (!filter.IsMatch(Path.GetFileName(path))) continue;
+                        scan.Seen.Add(Key(path));
+                        try { if (!ReadFile(path, false)) scan.Accepted = false; }
+                        catch (IOException) { scan.Readable = false; }
+                        catch (UnauthorizedAccessException) { scan.Readable = false; }
+                    }
+                    catch (FileNotFoundException) { }
+                    catch (DirectoryNotFoundException) { }
+                    catch (IOException) { scan.Complete = scan.Readable = false; }
+                    catch (UnauthorizedAccessException) { scan.Complete = scan.Readable = false; }
+                }
+            }
+
+            private void Finish(Inventory scan)
+            {
+                if (!scan.Complete) return;
+                var missing = new List<string>();
+                foreach (var key in indexedKeys)
+                    if (!scan.Seen.Contains(key)) missing.Add(key);
+                RemoveIndexed(missing);
+            }
+
+            private void Arm(int milliseconds)
+            {
+                lock (cache.watchLock)
+                    if (IsCurrent()) maintenance.Change(milliseconds, Timeout.Infinite);
+            }
+
+            private void Schedule(bool force)
+            {
+                forceScan |= force;
+                if (inventory != null) rescan = true;
+                if (scheduled) return;
+                scheduled = true;
+                Arm(100);
+            }
+
+            private void Maintain()
+            {
+                lock (Work)
+                {
+                    if (!Current) return;
+                    bool recovered = false;
+                    try
+                    {
+                        if (inventory == null && forceScan) { stamps.Clear(); forceScan = false; }
+                        var scan = inventory ??= new Inventory(root);
+                        VisitBatch(scan);
+                        if (!Current) return;
+                        if (scan.HasWork)
+                        {
+                            scheduled = true;
+                            Arm(1);
+                            return;
+                        }
+                        Finish(scan);
+                        recovered = scan.Readable && scan.Accepted;
+                    }
+                    catch (Exception e) { CS.WriteLine(e); }
+                    inventory?.Dispose();
+                    inventory = null;
+                    if (rescan)
+                    {
+                        rescan = false;
+                        scheduled = true;
+                        Arm(100);
+                        return;
+                    }
+                    if (!recovered && attempts < MaxRetries)
+                    {
+                        scheduled = true;
+                        Arm(200 << attempts++);
+                        return;
+                    }
+                    attempts = 0;
+                    scheduled = false;
+                    Arm(PeriodMs);
+                }
+            }
+
+            private bool Refresh(string path)
+            {
+                if (!Current) return false;
+                if (!TryInspect(path, out var attr)) return true;
+                if ((attr & FileAttributes.Directory) != 0)
+                {
+                    // A file at the same path may have been replaced by this directory.
+                    RemoveExact(Key(path));
+                    // Directory moves can represent an entire subtree.
+                    Schedule(false);
+                    return true;
+                }
+                // A queued delete may already see a file in place of the old directory.
+                RemoveDescendants(Key(path));
+                return !filter.IsMatch(Path.GetFileName(path)) || ReadFile(path, true);
+            }
+
+            private bool IsRegisteredFile(string path, string key)
+            {
+                if (!TryInspect(path, out var attr)) return false;
+                if ((attr & FileAttributes.Directory) == 0) return true;
+                RemoveExact(key);
                 return false;
             }
 
-            private static void OnCreated(object sender, FileSystemEventArgs e, FileCache cache, FileCacheEntry entry)
+            private bool ReadFile(string path, bool force, bool requireOwner = false)
             {
-                var key  = e.FullPath.Replace('\\', Path.DirectorySeparatorChar).Replace(string.Concat(entry._path, "/"), entry._prefix);
-                var file = e.FullPath.Replace('\\', Path.DirectorySeparatorChar);
+                var key = Key(path);
+                if (force) stamps.Remove(key);
+                var info = new FileInfo(path);
+                var stamp = (info.Length, info.LastWriteTimeUtc);
+                if (!force && stamps.TryGetValue(key, out var saved) && stamp.Equals(saved)) return true;
+                stamps.Remove(key);
+                byte[] content;
+                using (var stream = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete))
+                using (var output = new MemoryStream())
+                {
+                    if (!IsRegisteredFile(path, key)) return !requireOwner;
+                    if (physicalRootPrefix != null)
+                    {
+                        var resolved = WindowsFilePath.Resolve(stream.SafeFileHandle);
+                        if (!resolved.StartsWith(physicalRootPrefix, StringComparison.Ordinal) ||
+                            !PathComparer.Equals(resolved.Substring(physicalRootPrefix.Length), path.Substring(rootPrefix.Length)))
+                        {
+                            RemoveTree(key);
+                            return !requireOwner;
+                        }
+                    }
+                    stream.CopyTo(output);
+                    content = output.ToArray();
+                }
+                if (!IsRegisteredFile(path, key)) return !requireOwner;
+                var pending = new PendingInsert { Entry = this, Key = key, Path = path, RequireOwner = requireOwner };
+                var outer = pendingInsert;
+                pendingInsert = pending;
+                try
+                {
+                    if (!Current || !handler(cache, key, content, timeout)) return false;
+                }
+                finally { pendingInsert = outer; }
 
-                // Skip missing files
-                if (!File.Exists(file))
-                    return;
-                // Skip directory updates
-                if (IsDirectory(file))
-                    return;
-
-                cache.InsertFileInternal(entry._path, file, key, entry._timespan, entry._handler);
+                lock (cache.watchLock)
+                {
+                    if (!CanPublish(key, requireOwner)) return false;
+                    if (!pending.Published) Claim(key, path);
+                }
+                stamps[key] = stamp;
+                inventory?.Seen.Add(key);
+                return true;
             }
 
-            private static void OnChanged(object sender, FileSystemEventArgs e, FileCache cache, FileCacheEntry entry)
+            internal bool Reload(string key)
             {
-                if (e.ChangeType != WatcherChangeTypes.Changed)
-                    return;
-
-                var key  = e.FullPath.Replace('\\', Path.DirectorySeparatorChar).Replace(string.Concat(entry._path, "/"), entry._prefix);
-                var file = e.FullPath.Replace('\\', Path.DirectorySeparatorChar);
-
-                // Skip missing files
-                if (!File.Exists(file))
-                    return;
-                // Skip directory updates
-                if (IsDirectory(file))
-                    return;
-
-                cache.InsertFileInternal(entry._path, file, key, entry._timespan, entry._handler);
+                string path;
+                lock (cache.watchLock)
+                    if (!CanPublish(key, true) || !Files.TryGetValue(key, out path)) return false;
+                try
+                {
+                    if (!IsRegisteredFile(path, key)) return false;
+                    return ReadFile(path, true, true);
+                }
+                catch (FileNotFoundException) { RemoveTree(key); }
+                catch (DirectoryNotFoundException) { RemoveTree(key); }
+                catch (IOException) { Schedule(false); }
+                catch (UnauthorizedAccessException) { Schedule(false); }
+                return false;
             }
 
-            private static void OnDeleted(object sender, FileSystemEventArgs e, FileCache cache, FileCacheEntry entry)
+            private void Changed(string path, string oldPath = null)
             {
-                var key  = e.FullPath.Replace('\\', Path.DirectorySeparatorChar).Replace(string.Concat(entry._path, "/"), entry._prefix);
-                var file = e.FullPath.Replace('\\', Path.DirectorySeparatorChar);
-
-                cache.RemoveFileInternal(entry._path, key);
+                lock (Work)
+                {
+                    if (!Current) return;
+                    if (oldPath != null) RemoveTree(Key(oldPath));
+                    try { if (!Refresh(path) && Current) Schedule(false); }
+                    catch (FileNotFoundException) { RemoveTree(Key(path)); }
+                    catch (DirectoryNotFoundException) { RemoveTree(Key(path)); }
+                    catch (IOException) { Schedule(false); }
+                    catch (UnauthorizedAccessException) { Schedule(false); }
+                    catch (Exception e) { CS.WriteLine(e); }
+                }
             }
 
-            private static void OnRenamed(object sender, RenamedEventArgs e, FileCache cache, FileCacheEntry entry)
+            private void RemoveTree(string key)
             {
-                var oldKey  = e.OldFullPath.Replace('\\', Path.DirectorySeparatorChar).Replace(string.Concat(entry._path, "/"), entry._prefix);
-                var oldFile = e.OldFullPath.Replace('\\', Path.DirectorySeparatorChar);
-                var newKey  = e.FullPath.Replace('\\', Path.DirectorySeparatorChar).Replace(string.Concat(entry._path, "/"), entry._prefix);
-                var newFile = e.FullPath.Replace('\\', Path.DirectorySeparatorChar);
+                RemoveExact(key);
+                RemoveDescendants(key);
+            }
 
-                // Skip missing files
-                if (!File.Exists(newFile))
-                    return;
-                // Skip directory updates
-                if (IsDirectory(newFile))
-                    return;
+            private void RemoveDescendants(string key)
+            {
+                var stem = key.TrimEnd('/');
+                // Ordinal '/' is immediately followed by '0'. Exclude that upper endpoint.
+                var upper = stem + "0";
+                var descendants = indexedKeys.GetViewBetween(stem + "/", upper);
+                var first = descendants.Min;
+                if (first == null || first == upper) return;
+                var keys = new List<string>(descendants);
+                if (keys.Count > 0 && keys[keys.Count - 1] == upper) keys.RemoveAt(keys.Count - 1);
+                RemoveIndexed(keys);
+            }
 
-                cache.RemoveFileInternal(entry._path, oldKey);
-                cache.InsertFileInternal(entry._path, newFile, newKey, entry._timespan, entry._handler);
+            private void RemoveExact(string key)
+            {
+                if (!indexedKeys.Remove(key)) return;
+                stamps.Remove(key);
+                lock (cache.watchLock)
+                using (new LockWrite(cache._lockEx))
+                    cache.RemoveOwned(this, key);
+            }
+
+            private void RemoveIndexed(List<string> keys)
+            {
+                foreach (var key in keys)
+                {
+                    indexedKeys.Remove(key);
+                    stamps.Remove(key);
+                }
+                cache.RemoveKeys(this, keys);
+            }
+
+            public void Dispose()
+            {
+                maintenance.Dispose();
+                watcher.Dispose();
+                lock (Work)
+                {
+                    inventory?.Dispose();
+                    inventory = null;
+                }
             }
         }
 
@@ -266,21 +629,19 @@ namespace AIO
 
         private class MemCacheEntry
         {
-            public MemCacheEntry(byte[] value, TimeSpan timespan = new TimeSpan())
+            private readonly TimeSpan created;
+            private readonly TimeSpan timeout;
+            public byte[] Value { get; }
+
+            public MemCacheEntry(byte[] value, TimeSpan timeout, TimeSpan created)
             {
-                Value    = value;
-                Timespan = timespan;
+                if (timeout < TimeSpan.Zero) throw new ArgumentOutOfRangeException(nameof(timeout));
+                Value = value;
+                this.timeout = timeout;
+                this.created = created;
             }
 
-            public byte[] Value { get; set; }
-
-            public TimeSpan Timespan { get; set; }
-        }
-
-        private class MemCacheEntry<T> : MemCacheEntry
-        {
-            public MemCacheEntry(T value, TimeSpan timespan = new TimeSpan()) :
-                base(AHelper.Binary.Serialize(value), timespan) { }
+            public bool Expired(TimeSpan now) => timeout != TimeSpan.Zero && now - created >= timeout;
         }
 
         #endregion
@@ -302,175 +663,125 @@ namespace AIO
                                TimeSpan      timeout = new TimeSpan(),
                                InsertHandler handler = null)
         {
+            if (timeout < TimeSpan.Zero) throw new ArgumentOutOfRangeException(nameof(timeout));
+            path = NormalizeRoot(path);
             handler ??= (cache, key, value, timespan) => cache.Add(key, value, timespan);
-
-            // Try to find and remove the previous path
-            using (new LockWrite(_lockEx))
+            FileCacheEntry previous = null, failed = null;
+            var entry = new FileCacheEntry(this, path, prefix, filter, timeout, handler);
+            try
             {
-                // Try to find the given path
-                if (PathsByKey.TryGetValue(path, out var cacheValue))
+                lock (entry.Work)
                 {
-                    // Stop the file system watcher
-                    cacheValue.StopWatcher();
-
-                    // Remove path entries
-                    foreach (var entryKey in EntriesByPath[path]) EntriesByKey.Remove(entryKey);
-                    EntriesByPath.Remove(path);
-
-                    // Remove cache path
-                    PathsByKey.Remove(path);
+                    lock (watchLock)
+                    {
+                        if (_disposed) { failed = entry; throw new ObjectDisposedException(nameof(FileCache)); }
+                        previous = Detach(path);
+                        PathsByKey.Add(path, entry);
+                    }
+                    if (previous != null) Prune(previous);
+                    try { if (entry.Start()) return true; }
+                    catch (Exception e) { CS.WriteLine(e); }
+                    lock (watchLock)
+                        if (PathsByKey.TryGetValue(path, out var current) && ReferenceEquals(current, entry))
+                            failed = Detach(path);
+                    return false;
                 }
-
-                // Add the given path to the cache
-                PathsByKey.Add(path, new FileCacheEntry(this, prefix, path, filter, handler, timeout));
-                // Create entries by path map
-                EntriesByPath[path] = new HashSet<string>();
             }
-
-            // Insert the cache path
-            return InsertPathInternal(path, path, prefix, timeout, handler);
+            finally
+            {
+                if (failed != null) Prune(failed);
+                Release(previous);
+                Release(failed);
+            }
         }
 
-        /// <summary>
-        /// Try to find the cache path
-        /// </summary>
-        /// <param name="path">Path to find</param>
-        /// <returns>'true' if the cache path was found, 'false' if the given path was not found</returns>
+        private static string NormalizeRoot(string path)
+        {
+            var full = Path.GetFullPath(path);
+            return full.Length == Path.GetPathRoot(full).Length ? full : full.TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar);
+        }
+
         public bool ContainPath(string path)
         {
-            using (new LockRead(_lockEx))
+            lock (watchLock) return PathsByKey.ContainsKey(NormalizeRoot(path));
+        }
+
+        private void Prune(FileCacheEntry entry)
+        {
+            List<string> keys;
+            lock (watchLock) keys = new List<string>(entry.Files.Keys);
+            RemoveKeys(entry, keys);
+        }
+
+        // Caller holds both watchLock and the value write lock.
+        private void RemoveOwned(FileCacheEntry entry, string key)
+        {
+            if (!owners.TryGetValue(key, out var owner) || !ReferenceEquals(owner, entry)) return;
+            owners.Remove(key);
+            entry.Files.Remove(key);
+            EntriesByKey.Remove(key);
+        }
+
+        private void RemoveKeys(FileCacheEntry entry, List<string> keys)
+        {
+            const int batchSize = 64;
+            for (int start = 0; start < keys.Count; start += batchSize)
             {
-                // Try to find the given key
-                return PathsByKey.ContainsKey(path);
+                int end = Math.Min(keys.Count, start + batchSize);
+                lock (watchLock)
+                using (new LockWrite(_lockEx))
+                {
+                    for (int i = start; i < end; i++)
+                        RemoveOwned(entry, keys[i]);
+                }
+                if (end < keys.Count) Thread.Yield();
             }
         }
 
-        /// <summary>
-        /// Remove the cache path from the file cache
-        /// </summary>
-        /// <param name="path">Path to remove</param>
-        /// <returns>'true' if the cache path was removed, 'false' if the given path was not found</returns>
-        public bool RemovePath(string path) { return RemovePathInternal(path); }
-
-        /// <summary>
-        /// Clear the memory cache
-        /// </summary>
-        public void Clear()
+        private FileCacheEntry Detach(string path)
         {
-            using (new LockWrite(_lockEx))
-            {
-                // Stop all file system watchers
-                foreach (var fileCacheEntry in PathsByKey)
-                    fileCacheEntry.Value.StopWatcher();
+            if (!PathsByKey.TryGetValue(path, out var entry)) return null;
+            PathsByKey.Remove(path);
+            return entry;
+        }
 
-                // Clear all cache entries
-                EntriesByKey.Clear();
-                EntriesByPath.Clear();
+        private void Release(FileCacheEntry entry)
+        {
+            if (entry == null) return;
+            // Framework watcher disposal can wait for an event handler. A custom
+            // insert callback can itself call Clear/RemovePath while holding its registration lock.
+            if (Monitor.IsEntered(entry.Work) || !Monitor.TryEnter(entry.Work))
+            {
+                ThreadPool.QueueUserWorkItem(_ => entry.Dispose());
+                return;
+            }
+            Monitor.Exit(entry.Work);
+            entry.Dispose();
+        }
+
+        public bool RemovePath(string path)
+        {
+            FileCacheEntry entry;
+            lock (watchLock) entry = Detach(NormalizeRoot(path));
+            if (entry != null) Prune(entry);
+            Release(entry);
+            return entry != null;
+        }
+
+        public void Clear() => ClearRegistrations(false);
+
+        private void ClearRegistrations(bool disposing)
+        {
+            List<FileCacheEntry> detached;
+            lock (watchLock)
+            {
+                if (disposing) _disposed = true;
+                detached = new List<FileCacheEntry>(PathsByKey.Values);
                 PathsByKey.Clear();
+                owners.Clear();
+                using (new LockWrite(_lockEx)) EntriesByKey.Clear();
             }
-        }
-
-        #endregion
-
-        #region Internal
-
-        private bool InsertFileInternal(string path, string file, string key, TimeSpan timeout, InsertHandler handler)
-        {
-            try
-            {
-                // Load the cache file content
-                var content = File.ReadAllBytes(file);
-                if (!handler(this, key, content, timeout))
-                    return false;
-                using (new LockWrite(_lockEx))
-                {
-                    // Update entries by path map
-                    EntriesByPath[path].Add(key);
-                }
-
-                return true;
-            }
-            catch (Exception)
-            {
-                return false;
-            }
-        }
-
-        private bool RemoveFileInternal(string path, string key)
-        {
-            try
-            {
-                using (new LockWrite(_lockEx))
-                {
-                    // Update entries by path map
-                    EntriesByPath[path].Remove(key);
-                }
-
-                return Remove(key);
-            }
-            catch (Exception)
-            {
-                return false;
-            }
-        }
-
-        private bool InsertPathInternal(string        root,
-                                        string        path,
-                                        string        prefix,
-                                        TimeSpan      timeout,
-                                        InsertHandler handler)
-        {
-            try
-            {
-                var keyPrefix = string.IsNullOrEmpty(prefix) || prefix == "/" ? "/" : prefix + "/";
-
-                // Iterate through all directory entries
-                foreach (var item in Directory.GetDirectories(path, "*", SearchOption.TopDirectoryOnly))
-                {
-                    var key = string.Concat(keyPrefix, Path.GetDirectoryName(item));
-
-                    // Recursively insert sub-directory
-                    if (!InsertPathInternal(root, item, key, timeout, handler))
-                        return false;
-                }
-
-                foreach (var item in Directory.GetFiles(path, "*", SearchOption.TopDirectoryOnly))
-                {
-                    var key = string.Concat(keyPrefix, Path.GetFileName(item));
-
-                    // Insert file into the cache
-                    if (!InsertFileInternal(root, item, key, timeout, handler))
-                        return false;
-                }
-
-                return true;
-            }
-            catch (Exception e)
-            {
-                CS.WriteLine(e);
-                return false;
-            }
-        }
-
-        private bool RemovePathInternal(string path)
-        {
-            using (new LockWrite(_lockEx))
-            {
-                // Try to find the given path
-                if (!PathsByKey.TryGetValue(path, out var cacheValue)) return false;
-
-                // Stop the file system watcher
-                cacheValue.StopWatcher();
-
-                // Remove path entries
-                foreach (var entryKey in EntriesByPath[path]) EntriesByKey.Remove(entryKey);
-                EntriesByPath.Remove(path);
-
-                // Remove cache path
-                PathsByKey.Remove(path);
-
-                return true;
-            }
+            foreach (var entry in detached) Release(entry);
         }
 
         #endregion
@@ -494,31 +805,7 @@ namespace AIO
         /// <param name="disposingManagedResources"></param>
         protected virtual void Dispose(bool disposingManagedResources)
         {
-            // The idea here is that Dispose(Boolean) knows whether it is
-            // being called to do explicit cleanup (the Boolean is true)
-            // versus being called due to a garbage collection (the Boolean
-            // is false). This distinction is useful because, when being
-            // disposed explicitly, the Dispose(Boolean) method can safely
-            // execute code using reference type fields that refer to other
-            // objects knowing for sure that these other objects have not been
-            // finalized or disposed of yet. When the Boolean is false,
-            // the Dispose(Boolean) method should not execute code that
-            // refer to reference type fields because those objects may
-            // have already been finalized."
-
-            if (!_disposed)
-            {
-                if (disposingManagedResources)
-                    // Dispose managed resources here...
-                    Clear();
-
-                // Dispose unmanaged resources here...
-
-                // Set large fields to null here...
-
-                // Mark as disposed.
-                _disposed = true;
-            }
+            if (disposingManagedResources) ClearRegistrations(true);
         }
 
         #endregion

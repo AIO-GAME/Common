@@ -3,6 +3,7 @@
 using System;
 using System.Collections.Generic;
 using System.Diagnostics;
+using System.Linq;
 using System.Text;
 
 #endregion
@@ -22,10 +23,9 @@ namespace AIO.Net
         private int  _bodyIndex;
         private int  _bodyLength;
         private bool _bodyLengthProvided;
+        private HttpChunkReader chunks;
+        private HttpReceiveLimits receiveLimits;
         private int  _bodySize;
-
-        // HTTP response cache
-        private int _cacheSize;
 
         // HTTP response status phrase
 
@@ -170,7 +170,7 @@ namespace AIO.Net
         /// <summary>
         /// Get the HTTP response body as string
         /// </summary>
-        public string Body => Cache.ExtractString(_bodyIndex, _bodySize);
+        public string Body => chunks == null ? Cache.ExtractString(_bodyIndex, _bodySize) : Encoding.UTF8.GetString(BodyBytes);
 
         /// <summary>
         /// Get the HTTP request body as byte array
@@ -179,10 +179,9 @@ namespace AIO.Net
         {
             get
             {
-                var start = _bodyIndex;
-                var data = Cache.Arrays;
+                if (chunks != null) return chunks.GetBody(Cache, _bodyIndex);
                 var bodyBytes = new byte[_bodySize];
-                Array.Copy(data, start, bodyBytes, 0, _bodySize);
+                Array.Copy(Cache.Arrays, _bodyIndex, bodyBytes, 0, _bodySize);
                 return bodyBytes;
             }
         }
@@ -244,9 +243,10 @@ namespace AIO.Net
             _bodySize           = 0;
             _bodyLength         = 0;
             _bodyLengthProvided = false;
+            chunks = null;
 
-            Cache.Clear();
-            _cacheSize = 0;
+            Cache.Clear(receiveLimits?.MaxRetainedBufferBytes ?? int.MaxValue);
+            receiveLimits = null;
             return this;
         }
 
@@ -600,20 +600,7 @@ namespace AIO.Net
         /// <param name="body">Body binary content as a span of bytes</param>
         public HttpResponse SetBody(string body)
         {
-            // Append content length header
-            SetHeader("Content-Length", body.Length.ToString());
-
-            Cache.Write("\r\n");
-
-            var index = Cache.Count;
-
-            // Append the HTTP response body
-            Cache.Write(body);
-            _bodyIndex          = index;
-            _bodySize           = body.Length;
-            _bodyLength         = body.Length;
-            _bodyLengthProvided = true;
-            return this;
+            return SetBody(Encoding.UTF8.GetBytes(body));
         }
 
         /// <summary>
@@ -664,20 +651,7 @@ namespace AIO.Net
         /// <param name="body">Body binary content as a span of bytes</param>
         public HttpResponse SetBody(ICollection<char> body)
         {
-            // Append content length header
-            SetHeader("Content-Length", body.Count.ToString());
-
-            Cache.Write("\r\n");
-
-            var index = Cache.Count;
-
-            // Append the HTTP response body
-            Cache.Write(body);
-            _bodyIndex          = index;
-            _bodySize           = body.Count;
-            _bodyLength         = body.Count;
-            _bodyLengthProvided = true;
-            return this;
+            return SetBody(Encoding.UTF8.GetBytes(body as char[] ?? body.ToArray()));
         }
 
         /// <summary>
@@ -686,6 +660,7 @@ namespace AIO.Net
         /// <param name="length">Body length</param>
         public HttpResponse SetBodyLength(int length)
         {
+            if (length < 0) throw new ArgumentOutOfRangeException(nameof(length));
             // Append content length header
             SetHeader("Content-Length", length.ToString());
 
@@ -837,7 +812,7 @@ namespace AIO.Net
         /// <param name="request">HTTP request</param>
         public HttpResponse MakeTraceResponse(HttpRequest request)
         {
-            return MakeTraceResponse(request.Cache.Arrays);
+            return MakeTraceResponse(new ArraySegment<byte>(request.Cache.Arrays, request.Cache.Offset, request.Cache.Count));
         }
 
         // Is pending parts of HTTP response
@@ -846,228 +821,139 @@ namespace AIO.Net
             return !IsErrorSet && _bodyIndex == 0;
         }
 
-        internal bool IsPendingBody()
+        internal bool ReceiveHeader(byte[] buffer, ref int offset, int end, bool head, HttpReceiveLimits limits)
         {
-            return !IsErrorSet && _bodyIndex > 0 && _bodySize > 0;
-        }
-
-        // Receive parts of HTTP response
-        internal bool ReceiveHeader(byte[] buffer, int offset, int size)
-        {
-            // Update the request cache
-            Cache.Write(buffer, offset, size);
-
-            // Try to seek for HTTP header separator
-            for (var i = _cacheSize; i < Cache.Count; i++)
+            if (Cache.Count == 0) receiveLimits = limits;
+            if (!HttpFraming.ReadHeader(Cache, buffer, ref offset, end, receiveLimits.MaxHeaderBytes))
             {
-                // Check for the request cache out of bounds
-                if (i + 3 >= Cache.Count)
-                    break;
+                IsErrorSet = Cache.Count == receiveLimits.MaxHeaderBytes;
+                return false;
+            }
+            int i = Cache.Count - 4;
+            long? declaredLength = null;
+            var index = 0;
 
-                // Check for the header separator
-                if (Cache[i + 0] == '\r' && Cache[i + 1] == '\n' && Cache[i + 2] == '\r' &&
-                    Cache[i + 3] == '\n')
+            // Set the error flag for a while...
+            IsErrorSet = true;
+
+            // Parse protocol version
+            var protocolIndex = index;
+            var protocolSize = 0;
+            while (Cache[index] != ' ')
+            {
+                protocolSize++;
+                index++;
+                if (index >= Cache.Count)
+                    return false;
+            }
+
+            index++;
+            if (index >= Cache.Count)
+                return false;
+            Protocol = Cache.ExtractString(protocolIndex, protocolSize);
+
+            // Parse status code
+            var statusIndex = index;
+            var statusSize = 0;
+            while (Cache[index] != ' ')
+            {
+                if (Cache[index] < '0' || Cache[index] > '9')
+                    return false;
+                statusSize++;
+                index++;
+                if (index >= Cache.Count)
+                    return false;
+            }
+
+            Status = 0;
+            for (var j = statusIndex; j < statusIndex + statusSize; j++)
+            {
+                Status *= 10;
+                Status += Cache[j] - '0';
+            }
+
+            index++;
+            if (index >= Cache.Count)
+                return false;
+
+            // Parse status phrase
+            var statusPhraseIndex = index;
+            var statusPhraseSize = 0;
+            while (Cache[index] != '\r')
+            {
+                statusPhraseSize++;
+                index++;
+                if (index >= Cache.Count)
+                    return false;
+            }
+
+            index++;
+            if (index >= Cache.Count || Cache[index] != '\n')
+                return false;
+            index++;
+            if (index >= Cache.Count)
+                return false;
+            StatusPhrase = Cache.ExtractString(statusPhraseIndex, statusPhraseSize);
+            bool bodyless = head || (Status >= 100 && Status < 200) || Status == 204 || Status == 304;
+
+            // Parse headers
+            while (index < Cache.Count && index < i)
+            {
+                if (!HttpFraming.ReadField(Cache, ref index, out var headerName, out var headerValueIndex, out var headerValueSize))
+                    return false;
+                var headerValue = Cache.ExtractString(headerValueIndex, headerValueSize);
+                _headers.Add((headerName, headerValue));
+
+                if (headerName.Equals("Content-Length", StringComparison.OrdinalIgnoreCase) &&
+                    !HttpFraming.ReadLength(headerValue, ref declaredLength))
+                    return false;
+                if (!bodyless && headerName.Equals("Transfer-Encoding", StringComparison.OrdinalIgnoreCase))
                 {
-                    var index = 0;
-
-                    // Set the error flag for a while...
-                    IsErrorSet = true;
-
-                    // Parse protocol version
-                    var protocolIndex = index;
-                    var protocolSize = 0;
-                    while (Cache[index] != ' ')
-                    {
-                        protocolSize++;
-                        index++;
-                        if (index >= Cache.Count)
-                            return false;
-                    }
-
-                    index++;
-                    if (index >= Cache.Count)
+                    if (chunks != null || !headerValue.TrimEnd(' ', '\t').Equals("chunked", StringComparison.OrdinalIgnoreCase))
                         return false;
-                    Protocol = Cache.ExtractString(protocolIndex, protocolSize);
-
-                    // Parse status code
-                    var statusIndex = index;
-                    var statusSize = 0;
-                    while (Cache[index] != ' ')
-                    {
-                        if (Cache[index] < '0' || Cache[index] > '9')
-                            return false;
-                        statusSize++;
-                        index++;
-                        if (index >= Cache.Count)
-                            return false;
-                    }
-
-                    Status = 0;
-                    for (var j = statusIndex; j < statusIndex + statusSize; j++)
-                    {
-                        Status *= 10;
-                        Status += Cache[j] - '0';
-                    }
-
-                    index++;
-                    if (index >= Cache.Count)
-                        return false;
-
-                    // Parse status phrase
-                    var statusPhraseIndex = index;
-                    var statusPhraseSize = 0;
-                    while (Cache[index] != '\r')
-                    {
-                        statusPhraseSize++;
-                        index++;
-                        if (index >= Cache.Count)
-                            return false;
-                    }
-
-                    index++;
-                    if (index >= Cache.Count || Cache[index] != '\n')
-                        return false;
-                    index++;
-                    if (index >= Cache.Count)
-                        return false;
-                    StatusPhrase = Cache.ExtractString(statusPhraseIndex, statusPhraseSize);
-
-                    // Parse headers
-                    while (index < Cache.Count && index < i)
-                    {
-                        // Parse header name
-                        var headerNameIndex = index;
-                        var headerNameSize = 0;
-                        while (Cache[index] != ':')
-                        {
-                            headerNameSize++;
-                            index++;
-                            if (index >= i)
-                                break;
-                            if (index >= Cache.Count)
-                                return false;
-                        }
-
-                        index++;
-                        if (index >= i)
-                            break;
-                        if (index >= Cache.Count)
-                            return false;
-
-                        // Skip all prefix space characters
-                        while (char.IsWhiteSpace((char)Cache[index]))
-                        {
-                            index++;
-                            if (index >= i)
-                                break;
-                            if (index >= Cache.Count)
-                                return false;
-                        }
-
-                        // Parse header value
-                        var headerValueIndex = index;
-                        var headerValueSize = 0;
-                        while (Cache[index] != '\r')
-                        {
-                            headerValueSize++;
-                            index++;
-                            if (index >= i)
-                                break;
-                            if (index >= Cache.Count)
-                                return false;
-                        }
-
-                        index++;
-                        if (index >= Cache.Count || Cache[index] != '\n')
-                            return false;
-                        index++;
-                        if (index >= Cache.Count)
-                            return false;
-
-                        // Validate header name and value (sometimes value can be empty)
-                        if (headerNameSize == 0)
-                            return false;
-
-                        // Add a new header
-                        var headerName = Cache.ExtractString(headerNameIndex, headerNameSize);
-                        var headerValue = Cache.ExtractString(headerValueIndex, headerValueSize);
-                        _headers.Add((headerName, headerValue));
-
-                        // Try to find the body content length
-                        if (string.Compare(headerName, "Content-Length", StringComparison.OrdinalIgnoreCase) == 0)
-                        {
-                            _bodyLength = 0;
-                            for (var j = headerValueIndex; j < headerValueIndex + headerValueSize; j++)
-                            {
-                                if (Cache[j] < '0' || Cache[j] > '9')
-                                    return false;
-                                _bodyLength         *= 10;
-                                _bodyLength         += Cache[j] - '0';
-                                _bodyLengthProvided =  true;
-                            }
-                        }
-                    }
-
-                    // Reset the error flag
-                    IsErrorSet = false;
-
-                    // Update the body index and size
-                    _bodyIndex = i + 4;
-                    _bodySize  = Cache.Count - i - 4;
-
-                    // Update the parsed cache size
-                    _cacheSize = Cache.Count;
-
-                    return true;
+                    chunks = new HttpChunkReader(receiveLimits.MaxBodyBytes);
                 }
             }
 
-            // Update the parsed cache size
-            _cacheSize = Cache.Count >= 3 ? Cache.Count - 3 : 0;
+            // Reset the error flag
+            if (!bodyless && declaredLength > receiveLimits.MaxBodyBytes) return false;
+            if (chunks != null && declaredLength.HasValue) return false;
+            _bodyLengthProvided = bodyless || declaredLength.HasValue;
+            _bodyLength = bodyless ? 0 : (int)declaredLength.GetValueOrDefault();
+            IsErrorSet = false;
 
-            return false;
+            _bodyIndex = Cache.Count;
+            return true;
         }
 
-        internal bool ReceiveBody(byte[] buffer, int offset, int size)
+        internal bool ReceiveBody(byte[] buffer, ref int offset, int end)
         {
-            // Update the request cache
-            Cache.Write(buffer, offset, size);
-
-            // Update the parsed cache size
-            _cacheSize = Cache.Count;
-
-            // Update body size
-            _bodySize += size;
-
-            // Check if the body length was provided
-            if (_bodyLengthProvided)
+            if (chunks != null)
             {
-                // Was the body fully received?
-                if (_bodySize >= _bodyLength)
-                {
-                    _bodySize = _bodyLength;
-                    return true;
-                }
+                bool complete = chunks.Read(Cache, buffer, ref offset, end);
+                IsErrorSet = chunks.Invalid;
+                _bodySize = _bodyLength = chunks.Count;
+                return complete;
             }
-            else
+            int count = _bodyLengthProvided ? Math.Min(end - offset, _bodyLength - _bodySize) : end - offset;
+            if (count > receiveLimits.MaxBodyBytes - _bodySize)
             {
-                // Check the body content to find the response body end
-                if (_bodySize >= 4)
-                {
-                    var index = _bodyIndex + _bodySize - 4;
-
-                    // Was the body fully received?
-                    if (Cache[index + 0] == '\r' && Cache[index + 1] == '\n' && Cache[index + 2] == '\r' &&
-                        Cache[index + 3] == '\n')
-                    {
-                        _bodyLength = _bodySize;
-                        return true;
-                    }
-                }
+                IsErrorSet = true;
+                return false;
             }
-
-            // Body was received partially...
-            return false;
+            Cache.Write(buffer, offset, count);
+            offset += count;
+            _bodySize += count;
+            return _bodyLengthProvided && _bodySize == _bodyLength;
         }
+
+        internal bool FinishAtEof()
+        {
+            if (_bodyIndex == 0 || _bodyLengthProvided || chunks != null || IsErrorSet) return false;
+            _bodyLength = _bodySize;
+            return true;
+        }
+
+        internal void MarkIncomplete() => IsErrorSet = true;
     }
 }

@@ -21,29 +21,21 @@ namespace AIO
         /// <inheritdoc/>
         public byte[] ReadByteArray(bool reverse = false)
         {
-            var len   = ReadLen();
-            var array = new byte[len];
-            if (reverse)
-            {
-                for (var i = 0; i < len; i++)
-                {
-                    array[i] = Arrays[ReadIndex++];
-                }
-            }
-            else
-            {
-                for (var i = len - 1; i >= 0; i--)
-                {
-                    array[i] = Arrays[ReadIndex++];
-                }
-            }
-
-            return array;
+            int next = ReadIndex;
+            int length = LengthPrefix.Read(Arrays, ref next, WriteIndex);
+            if (length < 0) { ReadIndex = next; return null; }
+            if (length > WriteIndex - next) throw new System.IO.EndOfStreamException();
+            var value = new byte[length];
+            System.Array.Copy(Arrays, next, value, 0, length);
+            if (!reverse) System.Array.Reverse(value);
+            ReadIndex = next + length;
+            return value;
         }
 
         /// <inheritdoc/> 
         public void WriteByteArray(ICollection<byte> value, bool reverse = false)
         {
+            if (value == null) { WriteLen(-1); return; }
             WriteLen(value.Count);
             AutomaticExpansion(value.Count);
             if (reverse)

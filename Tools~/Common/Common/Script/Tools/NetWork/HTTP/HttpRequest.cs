@@ -31,11 +31,9 @@ namespace AIO.Net
         // HTTP request body
         private int  _bodyIndex;
         private int  _bodyLength;
-        private bool _bodyLengthProvided;
+        private HttpChunkReader chunks;
+        private HttpReceiveLimits receiveLimits;
         private int  _bodySize;
-
-        // HTTP request cache
-        private int _cacheSize;
 
         /// <summary>
         /// Initialize an empty HTTP request
@@ -94,7 +92,7 @@ namespace AIO.Net
         /// <summary>
         /// Get the HTTP request body as string
         /// </summary>
-        public string Body => Cache.ExtractString(_bodyIndex, _bodySize);
+        public string Body => chunks == null ? Cache.ExtractString(_bodyIndex, _bodySize) : Encoding.UTF8.GetString(BodyBytes);
 
         /// <summary>
         /// Get the HTTP request body as byte array
@@ -103,10 +101,9 @@ namespace AIO.Net
         {
             get
             {
-                var start = _bodyIndex;
-                var data = Cache.Arrays;
+                if (chunks != null) return chunks.GetBody(Cache, _bodyIndex);
                 var bodyBytes = new byte[_bodySize];
-                Array.Copy(data, start, bodyBytes, 0, _bodySize);
+                Array.Copy(Cache.Arrays, _bodyIndex, bodyBytes, 0, _bodySize);
                 return bodyBytes;
             }
         }
@@ -174,10 +171,10 @@ namespace AIO.Net
             _bodyIndex          = 0;
             _bodySize           = 0;
             _bodyLength         = 0;
-            _bodyLengthProvided = false;
+            chunks = null;
 
-            Cache.Clear();
-            _cacheSize = 0;
+            Cache.Clear(receiveLimits?.MaxRetainedBufferBytes ?? int.MaxValue);
+            receiveLimits = null;
             return this;
         }
 
@@ -299,7 +296,6 @@ namespace AIO.Net
             _bodyIndex          = index;
             _bodySize           = length;
             _bodyLength         = length;
-            _bodyLengthProvided = true;
             return this;
         }
 
@@ -322,7 +318,6 @@ namespace AIO.Net
             _bodyIndex          = index;
             _bodySize           = length;
             _bodyLength         = length;
-            _bodyLengthProvided = true;
             return this;
         }
 
@@ -344,7 +339,6 @@ namespace AIO.Net
             _bodyIndex          = index;
             _bodySize           = body.Count;
             _bodyLength         = body.Count;
-            _bodyLengthProvided = true;
             return this;
         }
 
@@ -354,6 +348,7 @@ namespace AIO.Net
         /// <param name="length">Body length</param>
         public HttpRequest SetBodyLength(int length)
         {
+            if (length < 0) throw new ArgumentOutOfRangeException(nameof(length));
             // Append content length header
             SetHeader("Content-Length", length.ToString());
 
@@ -365,7 +360,6 @@ namespace AIO.Net
             _bodyIndex          = index;
             _bodySize           = 0;
             _bodyLength         = length;
-            _bodyLengthProvided = true;
             return this;
         }
 
@@ -525,350 +519,234 @@ namespace AIO.Net
             return !IsErrorSet && _bodyIndex == 0;
         }
 
-        internal bool IsPendingBody()
+        internal bool ReceiveHeader(byte[] buffer, ref int offset, int end, HttpReceiveLimits limits)
         {
-            return !IsErrorSet && _bodyIndex > 0 && _bodySize > 0;
-        }
-
-        internal bool ReceiveHeader(byte[] buffer, int offset, int Count)
-        {
-            // Update the request cache
-            Cache.Write(buffer, offset, Count);
-
-            // Try to seek for HTTP header separator
-            for (var i = _cacheSize; i < Cache.Count; i++)
+            if (Cache.Count == 0) receiveLimits = limits;
+            if (!HttpFraming.ReadHeader(Cache, buffer, ref offset, end, receiveLimits.MaxHeaderBytes))
             {
-                // Check for the request cache out of bounds
-                if (i + 3 >= Cache.Count)
-                    break;
+                IsErrorSet = Cache.Count == receiveLimits.MaxHeaderBytes;
+                return false;
+            }
+            int i = Cache.Count - 4;
+            long? declaredLength = null;
+            var index = 0;
 
-                // Check for the header separator
-                if (Cache[i + 0] == '\r' &&
-                    Cache[i + 1] == '\n' &&
-                    Cache[i + 2] == '\r' &&
-                    Cache[i + 3] == '\n')
+            // Set the error flag for a while...
+            IsErrorSet = true;
+
+            // Parse method
+            var methodIndex = index;
+            var methodSize = 0;
+            while (Cache[index] != ' ')
+            {
+                methodSize++;
+                index++;
+                if (index >= Cache.Count)
+                    return false;
+            }
+
+            index++;
+            if (index >= Cache.Count)
+                return false;
+            Method = Cache.ExtractString(methodIndex, methodSize);
+
+            // Parse URL
+            var urlIndex = index;
+            var urlSize = 0;
+            while (Cache[index] != ' ')
+            {
+                urlSize++;
+                index++;
+                if (index >= Cache.Count)
+                    return false;
+            }
+
+            index++;
+            if (index >= Cache.Count)
+                return false;
+            Url = Cache.ExtractString(urlIndex, urlSize);
+
+            // Parse protocol version
+            var protocolIndex = index;
+            var protocolSize = 0;
+            while (Cache[index] != '\r')
+            {
+                protocolSize++;
+                index++;
+                if (index >= Cache.Count)
+                    return false;
+            }
+
+            index++;
+            if (index >= Cache.Count || Cache[index] != '\n')
+                return false;
+            index++;
+            if (index >= Cache.Count)
+                return false;
+            Protocol = Cache.ExtractString(protocolIndex, protocolSize);
+
+            // Parse headers
+            while (index < Cache.Count && index < i)
+            {
+                if (!HttpFraming.ReadField(Cache, ref index, out var headerName, out var headerValueIndex, out var headerValueSize))
+                    return false;
+                var headerValue = Cache.ExtractString(headerValueIndex, headerValueSize);
+                _headers.Add((headerName, headerValue));
+
+                if (headerName.Equals("Content-Length", StringComparison.OrdinalIgnoreCase) &&
+                    !HttpFraming.ReadLength(headerValue, ref declaredLength))
+                    return false;
+                if (headerName.Equals("Transfer-Encoding", StringComparison.OrdinalIgnoreCase))
                 {
-                    var index = 0;
-
-                    // Set the error flag for a while...
-                    IsErrorSet = true;
-
-                    // Parse method
-                    var methodIndex = index;
-                    var methodSize = 0;
-                    while (Cache[index] != ' ')
-                    {
-                        methodSize++;
-                        index++;
-                        if (index >= Cache.Count)
-                            return false;
-                    }
-
-                    index++;
-                    if (index >= Cache.Count)
+                    if (chunks != null || !headerValue.TrimEnd(' ', '\t').Equals("chunked", StringComparison.OrdinalIgnoreCase))
                         return false;
-                    Method = Cache.ExtractString(methodIndex, methodSize);
+                    chunks = new HttpChunkReader(receiveLimits.MaxBodyBytes);
+                }
 
-                    // Parse URL
-                    var urlIndex = index;
-                    var urlSize = 0;
-                    while (Cache[index] != ' ')
+                // Try to find Cookies
+                if (string.Compare(headerName, "Cookie", StringComparison.OrdinalIgnoreCase) == 0)
+                {
+                    var name = true;
+                    var token = false;
+                    var current = headerValueIndex;
+                    var nameIndex = index;
+                    var nameSize = 0;
+                    var cookieIndex = index;
+                    var cookieSize = 0;
+                    for (var j = headerValueIndex; j < headerValueIndex + headerValueSize; j++)
                     {
-                        urlSize++;
-                        index++;
-                        if (index >= Cache.Count)
-                            return false;
-                    }
-
-                    index++;
-                    if (index >= Cache.Count)
-                        return false;
-                    Url = Cache.ExtractString(urlIndex, urlSize);
-
-                    // Parse protocol version
-                    var protocolIndex = index;
-                    var protocolSize = 0;
-                    while (Cache[index] != '\r')
-                    {
-                        protocolSize++;
-                        index++;
-                        if (index >= Cache.Count)
-                            return false;
-                    }
-
-                    index++;
-                    if (index >= Cache.Count || Cache[index] != '\n')
-                        return false;
-                    index++;
-                    if (index >= Cache.Count)
-                        return false;
-                    Protocol = Cache.ExtractString(protocolIndex, protocolSize);
-
-                    // Parse headers
-                    while (index < Cache.Count && index < i)
-                    {
-                        // Parse header name
-                        var headerNameIndex = index;
-                        var headerNameSize = 0;
-                        while (Cache[index] != ':')
+                        if (Cache[j] == ' ')
                         {
-                            headerNameSize++;
-                            index++;
-                            if (index >= i)
-                                break;
-                            if (index >= Cache.Count)
-                                return false;
-                        }
-
-                        index++;
-                        if (index >= i)
-                            break;
-                        if (index >= Cache.Count)
-                            return false;
-
-                        // Skip all prefix space characters
-                        while (char.IsWhiteSpace((char)Cache[index]))
-                        {
-                            index++;
-                            if (index >= i)
-                                break;
-                            if (index >= Cache.Count)
-                                return false;
-                        }
-
-                        // Parse header value
-                        var headerValueIndex = index;
-                        var headerValueSize = 0;
-                        while (Cache[index] != '\r')
-                        {
-                            headerValueSize++;
-                            index++;
-                            if (index >= i)
-                                break;
-                            if (index >= Cache.Count)
-                                return false;
-                        }
-
-                        index++;
-                        if (index >= Cache.Count || Cache[index] != '\n')
-                            return false;
-                        index++;
-                        if (index >= Cache.Count)
-                            return false;
-
-                        // Validate header name and value (sometimes value can be empty)
-                        if (headerNameSize == 0)
-                            return false;
-
-                        // Add a new header
-                        var headerName = Cache.ExtractString(headerNameIndex, headerNameSize);
-                        var headerValue = Cache.ExtractString(headerValueIndex, headerValueSize);
-                        _headers.Add((headerName, headerValue));
-
-                        // Try to find the body content length
-                        if (string.Compare(headerName, "Content-Length", StringComparison.OrdinalIgnoreCase) == 0)
-                        {
-                            _bodyLength = 0;
-                            for (var j = headerValueIndex; j < headerValueIndex + headerValueSize; j++)
-                            {
-                                if (Cache[j] < '0' || Cache[j] > '9')
-                                    return false;
-                                _bodyLength         *= 10;
-                                _bodyLength         += Cache[j] - '0';
-                                _bodyLengthProvided =  true;
-                            }
-                        }
-
-                        // Try to find Cookies
-                        if (string.Compare(headerName, "Cookie", StringComparison.OrdinalIgnoreCase) == 0)
-                        {
-                            var name = true;
-                            var token = false;
-                            var current = headerValueIndex;
-                            var nameIndex = index;
-                            var nameSize = 0;
-                            var cookieIndex = index;
-                            var cookieSize = 0;
-                            for (var j = headerValueIndex; j < headerValueIndex + headerValueSize; j++)
-                            {
-                                if (Cache[j] == ' ')
-                                {
-                                    if (token)
-                                    {
-                                        if (name)
-                                        {
-                                            nameIndex = current;
-                                            nameSize  = j - current;
-                                        }
-                                        else
-                                        {
-                                            cookieIndex = current;
-                                            cookieSize  = j - current;
-                                        }
-                                    }
-
-                                    token = false;
-                                    continue;
-                                }
-
-                                if (Cache[j] == '=')
-                                {
-                                    if (token)
-                                    {
-                                        if (name)
-                                        {
-                                            nameIndex = current;
-                                            nameSize  = j - current;
-                                        }
-                                        else
-                                        {
-                                            cookieIndex = current;
-                                            cookieSize  = j - current;
-                                        }
-                                    }
-
-                                    token = false;
-                                    name  = false;
-                                    continue;
-                                }
-
-                                if (Cache[j] == ';')
-                                {
-                                    if (token)
-                                    {
-                                        if (name)
-                                        {
-                                            nameIndex = current;
-                                            nameSize  = j - current;
-                                        }
-                                        else
-                                        {
-                                            cookieIndex = current;
-                                            cookieSize  = j - current;
-                                        }
-
-                                        // Validate the cookie
-                                        if (nameSize > 0 && cookieSize > 0)
-                                        {
-                                            // Add the cookie to the corresponding collection
-                                            _cookies.Add((Cache.ExtractString(nameIndex, nameSize),
-                                                          Cache.ExtractString(cookieIndex, cookieSize)));
-
-                                            // Resset the current cookie values
-                                            nameIndex   = j;
-                                            nameSize    = 0;
-                                            cookieIndex = j;
-                                            cookieSize  = 0;
-                                        }
-                                    }
-
-                                    token = false;
-                                    name  = true;
-                                    continue;
-                                }
-
-                                if (!token)
-                                {
-                                    current = j;
-                                    token   = true;
-                                }
-                            }
-
-                            // Process the last cookie
                             if (token)
                             {
                                 if (name)
                                 {
                                     nameIndex = current;
-                                    nameSize  = headerValueIndex + headerValueSize - current;
+                                    nameSize  = j - current;
                                 }
                                 else
                                 {
                                     cookieIndex = current;
-                                    cookieSize  = headerValueIndex + headerValueSize - current;
+                                    cookieSize  = j - current;
+                                }
+                            }
+
+                            token = false;
+                            continue;
+                        }
+
+                        if (Cache[j] == '=')
+                        {
+                            if (token)
+                            {
+                                if (name)
+                                {
+                                    nameIndex = current;
+                                    nameSize  = j - current;
+                                }
+                                else
+                                {
+                                    cookieIndex = current;
+                                    cookieSize  = j - current;
+                                }
+                            }
+
+                            token = false;
+                            name  = false;
+                            continue;
+                        }
+
+                        if (Cache[j] == ';')
+                        {
+                            if (token)
+                            {
+                                if (name)
+                                {
+                                    nameIndex = current;
+                                    nameSize  = j - current;
+                                }
+                                else
+                                {
+                                    cookieIndex = current;
+                                    cookieSize  = j - current;
                                 }
 
                                 // Validate the cookie
                                 if (nameSize > 0 && cookieSize > 0)
+                                {
                                     // Add the cookie to the corresponding collection
                                     _cookies.Add((Cache.ExtractString(nameIndex, nameSize),
                                                   Cache.ExtractString(cookieIndex, cookieSize)));
+
+                                    // Resset the current cookie values
+                                    nameIndex   = j;
+                                    nameSize    = 0;
+                                    cookieIndex = j;
+                                    cookieSize  = 0;
+                                }
                             }
+
+                            token = false;
+                            name  = true;
+                            continue;
+                        }
+
+                        if (!token)
+                        {
+                            current = j;
+                            token   = true;
                         }
                     }
 
-                    // Reset the error flag
-                    IsErrorSet = false;
-
-                    // Update the body index and Count
-                    _bodyIndex = i + 4;
-                    _bodySize  = Cache.Count - i - 4;
-
-                    // Update the parsed cache Count
-                    _cacheSize = Cache.Count;
-
-                    return true;
-                }
-            }
-
-            // Update the parsed cache Count
-            _cacheSize = Cache.Count >= 3 ? Cache.Count - 3 : 0;
-
-            return false;
-        }
-
-        internal bool ReceiveBody(byte[] buffer, int offset, int Count)
-        {
-            // Update the request cache
-            Cache.Write(buffer, offset, Count);
-
-            // Update the parsed cache Count
-            _cacheSize = Cache.Count;
-
-            // Update body Count
-            _bodySize += Count;
-
-            // Check if the body length was provided
-            if (_bodyLengthProvided)
-            {
-                // Was the body fully received?
-                if (_bodySize >= _bodyLength)
-                {
-                    _bodySize = _bodyLength;
-                    return true;
-                }
-            }
-            else
-            {
-                // HEAD/GET/DELETE/OPTIONS/TRACE request might have no body
-                if (Method == "HEAD" ||
-                    Method == "GET" ||
-                    Method == "DELETE" ||
-                    Method == "OPTIONS" ||
-                    Method == "TRACE")
-                {
-                    _bodyLength = 0;
-                    _bodySize   = 0;
-                    return true;
-                }
-
-                // Check the body content to find the request body end
-                if (_bodySize >= 4)
-                {
-                    var index = _bodyIndex + _bodySize - 4;
-
-                    // Was the body fully received?
-                    if (Cache[index + 0] == '\r' && Cache[index + 1] == '\n' && Cache[index + 2] == '\r' &&
-                        Cache[index + 3] == '\n')
+                    // Process the last cookie
+                    if (token)
                     {
-                        _bodyLength = _bodySize;
-                        return true;
+                        if (name)
+                        {
+                            nameIndex = current;
+                            nameSize  = headerValueIndex + headerValueSize - current;
+                        }
+                        else
+                        {
+                            cookieIndex = current;
+                            cookieSize  = headerValueIndex + headerValueSize - current;
+                        }
+
+                        // Validate the cookie
+                        if (nameSize > 0 && cookieSize > 0)
+                            // Add the cookie to the corresponding collection
+                            _cookies.Add((Cache.ExtractString(nameIndex, nameSize),
+                                          Cache.ExtractString(cookieIndex, cookieSize)));
                     }
                 }
             }
 
-            // Body was received partially...
-            return false;
+            // Reset the error flag
+            if (declaredLength > receiveLimits.MaxBodyBytes) return false;
+            if (chunks != null && declaredLength.HasValue) return false;
+            _bodyLength = (int)declaredLength.GetValueOrDefault();
+            IsErrorSet = false;
+
+            _bodyIndex = Cache.Count;
+            return true;
         }
+
+        internal bool ReceiveBody(byte[] buffer, ref int offset, int end)
+        {
+            if (chunks != null)
+            {
+                bool complete = chunks.Read(Cache, buffer, ref offset, end);
+                IsErrorSet = chunks.Invalid;
+                _bodySize = _bodyLength = chunks.Count;
+                return complete;
+            }
+            int count = Math.Min(end - offset, _bodyLength - _bodySize);
+            Cache.Write(buffer, offset, count);
+            offset += count;
+            _bodySize += count;
+            return _bodySize == _bodyLength;
+        }
+
+        internal void MarkIncomplete() => IsErrorSet = true;
     }
 }

@@ -1,7 +1,7 @@
 <Project Sdk="Microsoft.NET.Sdk">
 
   <PropertyGroup>
-    <TargetFramework>netcoreapp3.1</TargetFramework>
+    <TargetFramework>net471</TargetFramework>
 
     <IsPackable>false</IsPackable>
 
@@ -18,13 +18,9 @@
   </ItemGroup>
 
   <ItemGroup>
-    <ProjectReference Include="..\..\Common\Attribute\Attribute.csproj" />
+    <Compile Include="..\Test.TcpServer\ChatServer.cs" Link="ChatServer.cs" />
+    <Compile Include="..\Test.TcpServer\ChatSession.cs" Link="ChatSession.cs" />
     <ProjectReference Include="..\..\Common\Common\Common.csproj" />
-    <ProjectReference Include="..\..\Ensure\Ensure.csproj" />
-    <ProjectReference Include="..\..\Print\Print.Console\Print.Console.csproj" />
-    <ProjectReference Include="..\..\Print\Print.Unity\Print.Unity.csproj" />
-    <ProjectReference Include="..\..\Print\Print\Print.csproj" />
-    <ProjectReference Include="..\..\Process\Process\Process.csproj" />
   </ItemGroup>
 
 </Project>

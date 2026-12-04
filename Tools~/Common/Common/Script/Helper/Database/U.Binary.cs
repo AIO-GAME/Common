@@ -1,59 +1,50 @@
-#region
-
 using System;
 using System.IO;
-using System.Runtime.Serialization.Formatters.Binary;
-
-#endregion
+using System.Runtime.Serialization;
+using System.Xml;
 
 namespace AIO
 {
     public partial class AHelper
     {
-        #region Nested type: Binary
-
-        /// <summary>
-        /// Binary 文件 解析
-        /// </summary>
+        /// <summary>Versioned binary XML for a caller-specified data contract.</summary>
         public class Binary
         {
-            /// <summary>
-            /// 序列化 未加密
-            /// </summary>
+            private static readonly byte[] Header = { (byte)'A', (byte)'I', (byte)'O', 1 };
+
             public static byte[] Serialize<T>(in T data)
             {
                 using (var stream = new MemoryStream())
                 {
-                    var bf = new BinaryFormatter(); //创建序列化的对象
-                    bf.Serialize(stream, data);     //将数据序列化
-                    stream.Flush();
+                    stream.Write(Header, 0, Header.Length);
+                    using (var writer = XmlDictionaryWriter.CreateBinaryWriter(stream, null, null, false))
+                        new DataContractSerializer(typeof(T)).WriteObject(writer, data);
                     return stream.ToArray();
                 }
             }
 
-            /// <summary>
-            /// 反序列化 未加密
-            /// </summary>
+            /// <summary>Reads AIO version 1. Legacy or unsupported formats require offline migration.</summary>
             public static T Deserialize<T>(in byte[] data)
             {
-                try
-                {
-                    using (var stream = new MemoryStream(data))
-                    {
-                        stream.Flush();
-                        stream.Seek(0, SeekOrigin.Begin);
-                        return (T)new BinaryFormatter().Deserialize(stream); //反序列化回原来的数据格式；
-                    }
-                }
-                catch (Exception e)
-                {
-                    CS.WriteLine(e);
-                }
+                if (data == null) throw new ArgumentNullException(nameof(data));
+                for (int i = 0; i < Header.Length; i++)
+                    if (i >= data.Length || data[i] != Header[i])
+                        throw new InvalidDataException("Expected AIO binary format version 1.");
 
-                return default;
+                var quotas = new XmlDictionaryReaderQuotas
+                {
+                    MaxStringContentLength = data.Length,
+                    MaxArrayLength = data.Length
+                };
+                using (var reader = XmlDictionaryReader.CreateBinaryReader(data, Header.Length,
+                           data.Length - Header.Length, null, quotas))
+                {
+                    var result = (T)new DataContractSerializer(typeof(T)).ReadObject(reader);
+                    if (reader.MoveToContent() != XmlNodeType.None)
+                        throw new InvalidDataException("Unexpected trailing content.");
+                    return result;
+                }
             }
         }
-
-        #endregion
     }
 }

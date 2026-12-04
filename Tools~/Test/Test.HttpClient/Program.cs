@@ -1,7 +1,6 @@
 ﻿using System;
-using System.Collections.Generic;
-using System.IO;
 using System.Threading.Tasks;
+using AIO;
 
 public class Program
 {
@@ -11,32 +10,15 @@ public class Program
     public static long TotalBytes;
     public static long TotalMessages;
 
-    static async void Test()
+    static async Task<int> Main(string[] args)
     {
-        var progress = new AProgressEvent();
-        progress.OnProgress += Console.WriteLine;
-        progress.OnError += Console.WriteLine;
-        progress.OnComplete += Console.WriteLine;
-        progress.OnBegin += () => Console.WriteLine("Download begin!");
-        progress.OnPause += () => Console.WriteLine("Download pause!");
-        progress.OnResume += () => Console.WriteLine("Download resume!");
-        progress.OnCancel += () => Console.WriteLine("Download cancel!");
-    }
+        if (args.Length != 2)
+        {
+            Console.Error.WriteLine("Usage: Test.HttpClient <url> <output-file>");
+            return 2;
+        }
 
-    public static void P(string name)
-    {
-        Console.WriteLine("_{0} {1}", name, $"_{name}".GetHashCode());
-    }
-
-    static async void AAA()
-    {
-    }
-
-    static void Main(string[] args)
-    {
-        Test();
-
-
-        Console.Read();
+        await AHelper.Http.DownloadAsync(args[0], args[1]);
+        return 0;
     }
 }

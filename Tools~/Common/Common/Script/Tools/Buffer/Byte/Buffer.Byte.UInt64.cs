@@ -13,7 +13,7 @@ namespace AIO
         /// <inheritdoc/> 
         public ulong[] ReadUInt64Array(bool reverse = false)
         {
-            return Arrays.GetUInt64Array(ref ReadIndex, reverse);
+            return WrittenBytes.GetUInt64Array(ref ReadIndex, reverse);
         }
 
         /// <inheritdoc/> 
@@ -29,6 +29,7 @@ namespace AIO
         /// <inheritdoc/> 
         public void WriteUInt64Array(ICollection<ulong> value, bool reverse = false)
         {
+            if (value == null) { WriteLen(-1); return; }
             WriteLen(value.Count);
             AutomaticExpansion(value.Count * 8);
             foreach (var item in value) Arrays.SetUInt64(ref WriteIndex, item, reverse);

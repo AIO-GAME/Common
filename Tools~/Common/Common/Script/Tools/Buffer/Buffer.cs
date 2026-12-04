@@ -47,7 +47,7 @@ namespace AIO
             get => WriteIndex;
             set
             {
-                if (value < ReadIndex) CS.WriteLine($"Set Top invalid top : {value}");
+                if (value < ReadIndex) throw new ArgumentOutOfRangeException(nameof(value));
                 if (value > Capacity) Capacity = value;
                 WriteIndex = value;
             }
@@ -61,7 +61,7 @@ namespace AIO
             get => ReadIndex;
             set
             {
-                if (value < 0 || value > WriteIndex) CS.WriteLine($"Set Offset invalid offset : {value}");
+                if (value < 0 || value > WriteIndex) throw new ArgumentOutOfRangeException(nameof(value));
                 ReadIndex = value;
             }
         }
@@ -87,9 +87,10 @@ namespace AIO
         /// <summary>
         /// 跳过
         /// </summary>
-        public void Skip(int count)
+        public virtual void Skip(int count)
         {
-            ReadIndex += count + 1;
+            if (!CheckSize(count)) throw new ArgumentOutOfRangeException(nameof(count));
+            ReadIndex += count;
         }
 
         /// <summary>
@@ -99,7 +100,7 @@ namespace AIO
         /// </summary>
         public bool CheckSize(int size)
         {
-            return WriteIndex - ReadIndex >= size;
+            return size >= 0 && Count >= size;
         }
     }
 }

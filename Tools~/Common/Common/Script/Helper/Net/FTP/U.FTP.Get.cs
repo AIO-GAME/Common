@@ -96,9 +96,7 @@ namespace AIO
                 }
                 catch (WebException ex)
                 {
-#if DEBUG
-                    CS.WriteLine("{1} FTP GetMD5: {0}", ex.Message, uri);
-#endif
+                    LogFailure(nameof(GetMD5), ex);
                 }
 
                 return string.Empty;
@@ -126,9 +124,7 @@ namespace AIO
                 }
                 catch (WebException ex)
                 {
-#if DEBUG
-                    CS.WriteLine("{1} GetMD5: {0}", ex.Message, uri);
-#endif
+                    LogFailure(nameof(GetMD5Async), ex);
                 }
 
                 return string.Empty;
@@ -155,9 +151,7 @@ namespace AIO
                 }
                 catch (WebException ex)
                 {
-#if DEBUG
-                    CS.WriteLine("{1} GetFileSize: {0}", ex.Message, uri);
-#endif
+                    LogFailure(nameof(GetFileSize), ex);
                     fileSize = -1;
                 }
 

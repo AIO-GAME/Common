@@ -17,12 +17,13 @@ namespace AIO
         /// <inheritdoc/> 
         public long[] ReadInt64Array(bool reverse = false)
         {
-            return Arrays.GetInt64Array(ref ReadIndex, reverse);
+            return WrittenBytes.GetInt64Array(ref ReadIndex, reverse);
         }
 
         /// <inheritdoc/> 
         public void WriteInt64Array(ICollection<long> value, bool reverse = false)
         {
+            if (value == null) { WriteLen(-1); return; }
             WriteLen(value.Count);
             AutomaticExpansion(value.Count * 8);
             foreach (var item in value) Arrays.SetInt64(ref WriteIndex, item, reverse);

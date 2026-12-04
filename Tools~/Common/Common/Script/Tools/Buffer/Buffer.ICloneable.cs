@@ -11,7 +11,7 @@ namespace AIO
         #region ICloneable Members
 
         /// <inheritdoc/>
-        public object Clone()
+        public virtual object Clone()
         {
             var clone = new Buffer<T>();
             clone.Arrays = new T[Arrays.Length];

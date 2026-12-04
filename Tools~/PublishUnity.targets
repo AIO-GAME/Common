@@ -1,0 +1,13 @@
+<Project xmlns="http://schemas.microsoft.com/developer/msbuild/2003">
+  <PropertyGroup>
+    <UnityPluginDestination Condition="'$(UnityPluginDestination)' == ''">$(MSBuildThisFileDirectory)..\$(UnityPluginFolder)</UnityPluginDestination>
+  </PropertyGroup>
+  <Target Name="PublishUnityPlugin" DependsOnTargets="Build">
+    <ItemGroup>
+      <UnityArtifact Include="$(TargetPath)" />
+      <UnityArtifact Include="$(DocumentationFile)" Condition="'$(DocumentationFile)' != ''" />
+    </ItemGroup>
+    <Error Condition="!Exists('%(UnityArtifact.FullPath)')" Text="Missing build artifact %(UnityArtifact.FullPath)" />
+    <Copy SourceFiles="@(UnityArtifact)" DestinationFolder="$(UnityPluginDestination)" SkipUnchangedFiles="true" />
+  </Target>
+</Project>

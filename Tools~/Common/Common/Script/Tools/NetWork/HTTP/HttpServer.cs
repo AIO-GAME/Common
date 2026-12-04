@@ -14,6 +14,15 @@ namespace AIO.Net
     /// <remarks>Thread-safe.</remarks>
     public class HttpServer : TcpServer
     {
+        private volatile HttpReceiveLimits receiveLimits = HttpReceiveLimits.Default;
+
+        /// <summary>Limits applied when the first byte of each incoming request is received.</summary>
+        public HttpReceiveLimits ReceiveLimits
+        {
+            get => receiveLimits;
+            set => receiveLimits = value ?? throw new System.ArgumentNullException(nameof(value));
+        }
+
         /// <summary>
         /// Initialize HTTP server with a given IP address and port number
         /// </summary>
@@ -73,12 +82,15 @@ namespace AIO.Net
                 var response = new HttpResponse();
                 response.SetBegin(200);
                 response.SetContentType(Path.GetExtension(key));
-                response.SetHeader("Cache-Control", $"max-age={timespan.Seconds}");
+                response.SetHeader("Cache-Control", $"max-age={timespan.Ticks / TimeSpan.TicksPerSecond}");
                 response.SetBody(value);
-                return cache.Add(key, response.Cache.Arrays, timespan);
+                var content = new byte[response.Cache.Count];
+                Array.Copy(response.Cache.Arrays, content, content.Length);
+                return cache.Add(key, content, timespan);
             }
 
-            Cache.InsertPath(path, prefix, filter, timeout.Value, Handler);
+            if (!Cache.InsertPath(path, prefix, filter, timeout.Value, Handler))
+                throw new IOException("Could not register static content: " + path);
         }
 
         /// <summary>

@@ -168,7 +168,9 @@ namespace AIO
             WriteLine(color, message);
         }
 
-        private static readonly string content = new string(' ', Console.BufferWidth);
+        private static readonly Lazy<string> linePadding =
+            new Lazy<string>(() => Console.IsOutputRedirected ? string.Empty : new string(' ', Console.BufferWidth));
+        private static string content => linePadding.Value;
 
         public static void WriteLineCursor(string message, ConsoleColor color = ConsoleColor.White, bool fill = false)
         {

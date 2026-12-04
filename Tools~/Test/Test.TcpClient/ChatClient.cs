@@ -6,12 +6,15 @@
 
 using System;
 using System.Net.Sockets;
+using System.IO;
 using System.Threading;
 using AIO;
 using TcpClient = AIO.Net.TcpClient;
 
 public class ChatClient : TcpClient
 {
+    private readonly AIO.Net.TcpTextFrames frames = new AIO.Net.TcpTextFrames();
+
     public ChatClient(string address, int port) : base(address, port)
     {
     }
@@ -30,6 +33,7 @@ public class ChatClient : TcpClient
 
     protected override void OnDisconnected()
     {
+        if (!frames.Finish()) Console.Error.WriteLine("Disconnected during a text frame.");
         Console.WriteLine($"Chat TCP client disconnected a session with Id {Id}");
 
         // Wait for a while...
@@ -42,8 +46,12 @@ public class ChatClient : TcpClient
 
     protected override void OnReceived(byte[] buffer, int offset, int size)
     {
-        var data = new BufferByte(buffer, offset, size);
-        Console.WriteLine(data.ReadStringUTF8());
+        try { frames.Append(buffer, offset, size, Console.WriteLine); }
+        catch (InvalidDataException error)
+        {
+            Console.Error.WriteLine(error.Message);
+            DisconnectAsync();
+        }
     }
 
     protected override void OnError(SocketError error)

@@ -11,13 +11,13 @@ namespace AIO
 {
     partial class ExtendIList
     {
-        private static T[] GetLenArrayEmtpy<T>(this IList<byte> array, ref int index)
+        private static T[] GetLenArrayEmtpy<T>(this IList<byte> array, ref int index, int minimumBytesPerItem = 1)
         {
             var len = GetLen(array, ref index);
             if (len < 0) return null;
             if (len == 0) return Array.Empty<T>();
 
-            if (len > array.Count) throw new SystemException("data overflow:" + len);
+            if (len > (array.Count - index) / minimumBytesPerItem) throw new SystemException("data overflow:" + len);
             return new T[len];
         }
 
@@ -55,14 +55,7 @@ namespace AIO
         /// <returns></returns>
         public static int GetLen(this IList<byte> array, ref int index)
         {
-            unchecked
-            {
-                var n = array[index] & 0xFF;
-                if (n < 0x20) return -1;
-                if (n < 0x40) return GetInt32(array, ref index, true) & 0x1FFFFFFF; //0x1FFFFFFF    
-                if (n < 0x80) return GetUInt16(array, ref index, true) & 0x3FFF;
-                return GetSByte(array, ref index) & 0x7F;
-            }
+            return LengthPrefix.Read(array, ref index, array.Count);
         }
 
         #region Array
@@ -158,7 +151,7 @@ namespace AIO
         /// <param name="reverse">是否反转字节序。</param>
         public static short[] GetInt16Array(this IList<byte> array, ref int index, bool reverse = false)
         {
-            var list = GetLenArrayEmtpy<short>(array, ref index);
+            var list = GetLenArrayEmtpy<short>(array, ref index, 2);
             if (list == null || list.Length <= 0) return list;
             for (var i = 0; i < list.Length; i++) list[i] = GetInt16(array, ref index, reverse);
             return list;
@@ -169,7 +162,7 @@ namespace AIO
         /// <param name="reverse">是否反转字节序。</param>
         public static ushort[] GetUInt16Array(this IList<byte> array, ref int index, bool reverse = false)
         {
-            var list = GetLenArrayEmtpy<ushort>(array, ref index);
+            var list = GetLenArrayEmtpy<ushort>(array, ref index, 2);
             if (list == null || list.Length <= 0) return list;
             for (var i = 0; i < list.Length; i++) list[i] = GetUInt16(array, ref index, reverse);
             return list;
@@ -180,7 +173,7 @@ namespace AIO
         /// <param name="reverse">是否反转字节序。</param>
         public static uint[] GetUInt32Array(this IList<byte> array, ref int index, bool reverse = false)
         {
-            var list = GetLenArrayEmtpy<uint>(array, ref index);
+            var list = GetLenArrayEmtpy<uint>(array, ref index, 4);
             if (list == null || list.Length <= 0) return list;
             for (var i = 0; i < list.Length; i++) list[i] = GetUInt32(array, ref index, reverse);
             return list;
@@ -191,7 +184,7 @@ namespace AIO
         /// <param name="reverse">是否反转字节序。</param>
         public static int[] GetInt32Array(this IList<byte> array, ref int index, bool reverse = false)
         {
-            var list = GetLenArrayEmtpy<int>(array, ref index);
+            var list = GetLenArrayEmtpy<int>(array, ref index, 4);
             if (list == null || list.Length <= 0) return list;
             for (var i = 0; i < list.Length; i++) list[i] = GetInt32(array, ref index, reverse);
             return list;
@@ -202,7 +195,7 @@ namespace AIO
         /// <param name="reverse">是否反转字节序。</param>
         public static ulong[] GetUInt64Array(this IList<byte> array, ref int index, bool reverse = false)
         {
-            var list = GetLenArrayEmtpy<ulong>(array, ref index);
+            var list = GetLenArrayEmtpy<ulong>(array, ref index, 8);
             if (list == null || list.Length <= 0) return list;
             for (var i = 0; i < list.Length; i++) list[i] = GetUInt64(array, ref index, reverse);
             return list;
@@ -213,7 +206,7 @@ namespace AIO
         /// <param name="reverse">是否反转字节序。</param>
         public static long[] GetInt64Array(this IList<byte> array, ref int index, bool reverse = false)
         {
-            var list = GetLenArrayEmtpy<long>(array, ref index);
+            var list = GetLenArrayEmtpy<long>(array, ref index, 8);
             if (list == null || list.Length <= 0) return list;
             for (var i = 0; i < list.Length; i++) list[i] = GetInt64(array, ref index, reverse);
             return list;
@@ -518,7 +511,7 @@ namespace AIO
             var len = GetLen(array, ref index);
             if (len < 0) return null;
             if (len == 0) return "";
-            if (len > array.Count) throw new SystemException("data overflow:" + len);
+            if (len > array.Count - index) throw new SystemException("data overflow:" + len);
             unchecked
             {
                 var value = new byte[len];

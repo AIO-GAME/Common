@@ -1,8 +1,6 @@
 ﻿#region
 
 using System;
-using System.IO;
-using System.Runtime.Serialization.Formatters.Binary;
 using System.Text;
 
 #endregion
@@ -23,12 +21,7 @@ namespace AIO
             /// </summary>
             public static string SerializeData<T>(T data)
             {
-                using (var stream = new MemoryStream())
-                {
-                    new BinaryFormatter().Serialize(stream, data); //将数据序列化
-                    stream.Flush();
-                    return Convert.ToBase64String(stream.ToArray());
-                }
+                return Convert.ToBase64String(Binary.Serialize(data));
             }
 
             /// <summary>
@@ -37,12 +30,7 @@ namespace AIO
             public static string SerializeData<T>(in T data)
             where T : struct
             {
-                using (var stream = new MemoryStream())
-                {
-                    new BinaryFormatter().Serialize(stream, data); //将数据序列化
-                    stream.Flush();
-                    return Convert.ToBase64String(stream.ToArray());
-                }
+                return Convert.ToBase64String(Binary.Serialize(data));
             }
 
             /// <summary>
@@ -67,14 +55,7 @@ namespace AIO
             /// </summary>
             public static T Deserialize<T>(string data)
             {
-                using (var stream = new MemoryStream())
-                {
-                    var bytes = Convert.FromBase64String(data);
-                    stream.Write(bytes, 0, bytes.Length);
-                    stream.Flush();
-                    stream.Seek(0, SeekOrigin.Begin);
-                    return (T)new BinaryFormatter().Deserialize(stream); //反序列化回原来的数据格式；
-                }
+                return Binary.Deserialize<T>(Convert.FromBase64String(data));
             }
         }
 

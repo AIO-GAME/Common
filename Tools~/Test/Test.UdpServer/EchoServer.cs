@@ -5,6 +5,7 @@
 |*|============|*/
 
 using System;
+using System.Text;
 using System.Net;
 using System.Net.Sockets;
 using AIO.Net;
@@ -23,13 +24,11 @@ public class EchoServer : UdpServer
 
     protected override void OnReceived(EndPoint endpoint, byte[] buffer, int offset, int size)
     {
-        var data = new byte[size];
-        Array.Copy(buffer, offset, data, 0, size);
-        Console.WriteLine("Incoming: {0}", AHelper.Binary.Deserialize<string>(data));
+        Console.WriteLine("Incoming: {0}", Encoding.UTF8.GetString(buffer, offset, size));
 
         // Echo the message back to the sender
         this.Endpoint = endpoint;
-        this.SendAsync(buffer, 0, size);
+        this.SendAsync(buffer, offset, size);
     }
 
     protected override void OnSent(EndPoint endpoint, int sent)

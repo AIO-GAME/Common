@@ -11,7 +11,7 @@ namespace AIO.Net
     public partial class TcpSession
     {
         // Send buffer
-        private readonly object SendLock = new object();
+        private protected readonly object SendLock = new object();
 
         private NetBuffer _sendNetBufferFlush;
 
@@ -135,10 +135,6 @@ namespace AIO.Net
                             // End sending process
                             Sending = false;
                         }
-                    }
-                    else
-                    {
-                        return;
                     }
                 }
 

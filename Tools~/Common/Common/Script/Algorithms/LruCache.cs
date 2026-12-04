@@ -43,8 +43,8 @@
                 allNodes[i].Prev = i != 0 ? allNodes[i - 1] : null;
             }
 
-            First = allNodes[0];
-            tail  = allNodes[count - 1];
+            First = count == 0 ? null : allNodes[0];
+            tail  = count == 0 ? null : allNodes[count - 1];
         }
 
         /// <summary>
@@ -54,7 +54,7 @@
         /// <returns>是否设置成功</returns>
         public bool SetActive(int id)
         {
-            if (id < 0 || id >= allNodes.Length)
+            if (allNodes == null || id < 0 || id >= allNodes.Length)
                 return false;
 
             var node = allNodes[id];
@@ -71,6 +71,7 @@
             lastTail.Next = node;
             tail          = node;
             node.Prev     = lastTail;
+            node.Next     = null;
         }
 
         private void Remove(NodeInfo node)
@@ -78,20 +79,13 @@
             if (First == node)
             {
                 First = node.Next;
+                First.Prev = null;
             }
             else
             {
                 node.Prev.Next = node.Next;
                 node.Next.Prev = node.Prev;
             }
-        }
-
-        private NodeInfo RemoveLast()
-        {
-            var temp = allNodes[tail.id];
-            allNodes[tail.id] = null;
-            tail              = allNodes[temp.id - 1];
-            return temp;
         }
 
         #region Nested type: NodeInfo

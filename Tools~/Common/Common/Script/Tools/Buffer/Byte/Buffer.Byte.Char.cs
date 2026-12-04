@@ -9,7 +9,7 @@ namespace AIO
         /// <inheritdoc/> 
         public char ReadChar(bool reverse = false)
         {
-            var bytes = Arrays.GetByteArray(ref ReadIndex, reverse);
+            var bytes = WrittenBytes.GetByteArray(ref ReadIndex, reverse);
             return BitConverter.ToChar(bytes, 0);
         }
 
@@ -23,6 +23,7 @@ namespace AIO
         /// <inheritdoc/>
         public void WriteCharArray(ICollection<char> value, bool reverse = false)
         {
+            if (value == null) { WriteLen(-1); return; }
             WriteLen(value.Count);
             foreach (var itemBytes in value)
             {
@@ -33,11 +34,12 @@ namespace AIO
         /// <inheritdoc/>
         public char[] ReadCharArray(bool reverse = false)
         {
-            var len = ReadLen();
+            var len = ReadArrayCount();
+            if (len < 0) return null;
             var chars = new char[len];
             for (var i = 0; i < len; i++)
             {
-                var bytes = Arrays.GetByteArray(ref ReadIndex, reverse);
+                var bytes = WrittenBytes.GetByteArray(ref ReadIndex, reverse);
                 chars[i] = BitConverter.ToChar(bytes, 0);
             }
 

@@ -24,6 +24,11 @@ namespace AIO.Net
         /// </summary>
         private bool Receiving;
 
+        internal virtual void OnReceiveEof(bool asynchronous)
+        {
+            if (asynchronous) DisconnectAsync();
+        }
+
         /// <summary>
         /// Receive data from the server (synchronous)
         /// </summary>
@@ -46,7 +51,7 @@ namespace AIO.Net
             if (!IsConnected)
                 return 0;
 
-            if (buffer is null || buffer.Length == 0 || size == 0 || size - offset <= 0)
+            if (buffer is null || buffer.Length == 0 || size == 0)
                 return 0;
 
             // Receive data from the server
@@ -55,7 +60,7 @@ namespace AIO.Net
             {
                 // Update statistic
                 BytesReceived += received;
-                OnReceived(buffer, 0, received);
+                OnReceived(buffer, offset, received);
             }
 
             // Check for socket error
@@ -64,6 +69,9 @@ namespace AIO.Net
                 SendError(ec);
                 Disconnect();
             }
+
+            else if (received == 0)
+                OnReceiveEof(false);
 
             return received;
         }
@@ -115,8 +123,8 @@ namespace AIO.Net
                 BytesReceived += size;
 
                 // Call the buffer received handler
-                OnReceived(_receiveNetBuffer.Arrays, 0, _receiveNetBuffer.Capacity);
-                // OnReceived(ReceiveBuffer.Arrays, 0, size);
+                OnReceived(e.Buffer, e.Offset, size);
+                if (!IsConnected) return false;
                 // If the receive buffer is full increase its size
                 if (_receiveNetBuffer.Capacity == size)
                 {
@@ -139,7 +147,7 @@ namespace AIO.Net
             {
                 // If zero is returned from a read operation, the remote end has closed the connection
                 if (size > 0) return true;
-                DisconnectAsync();
+                OnReceiveEof(true);
             }
             else
             {

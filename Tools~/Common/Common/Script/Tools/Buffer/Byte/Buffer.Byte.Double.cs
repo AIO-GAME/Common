@@ -7,7 +7,7 @@ namespace AIO
     partial class BufferByte : IReadDouble, IWriteDouble
     {
         /// <inheritdoc/> 
-        public double ReadDouble(bool reverse = false) { return Arrays.GetDouble(ref ReadIndex, true, reverse); }
+        public double ReadDouble(bool reverse = false) { return WrittenBytes.GetDouble(ref ReadIndex, true, reverse); }
 
         /// <inheritdoc/>
         public void WriteDouble(double value, bool reverse = false)
@@ -19,11 +19,12 @@ namespace AIO
         /// <inheritdoc/>
         public double[] ReadDoubleArray(bool reverse = false)
         {
-            var len = ReadLen();
+            var len = ReadArrayCount();
+            if (len < 0) return null;
             var doubles = new double[len];
             for (var i = 0; i < len; i++)
             {
-                var bytes = Arrays.GetByteArray(ref ReadIndex, reverse);
+                var bytes = WrittenBytes.GetByteArray(ref ReadIndex, reverse);
                 doubles[i] = double.Parse(Encoding.UTF8.GetString(bytes), NumberFormatInfo.CurrentInfo);
             }
 
@@ -33,6 +34,7 @@ namespace AIO
         /// <inheritdoc/>
         public void WriteDoubleArray(ICollection<double> value, bool reverse = false)
         {
+            if (value == null) { WriteLen(-1); return; }
             WriteLen(value.Count);
             foreach (var item in value)
             {

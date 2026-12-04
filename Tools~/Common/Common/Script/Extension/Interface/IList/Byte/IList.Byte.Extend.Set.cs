@@ -44,7 +44,9 @@ namespace AIO
         /// <exception cref="SystemException"></exception>
         public static void SetLen(this IList<byte> array, ref int index, in int value)
         {
-            if (value >= 0x20000000 || value < 0) throw new SystemException("value overflow , current max overflow = (2^29-1) ! invalid len:" + value);
+            int width = LengthPrefix.Size(value);
+            if (index < 0 || width > array.Count - index) throw new ArgumentOutOfRangeException(nameof(index));
+            if (value == -1) { array[index++] = 0; return; }
             if (value < 0x80)
             {
                 unchecked

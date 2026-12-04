@@ -49,7 +49,7 @@ public class Program
             }
 
             // Send the entered text to the chat server
-            client.Send(line);
+            client.Send(System.Text.Encoding.UTF8.GetBytes(line));
         }
 
         // Disconnect the client

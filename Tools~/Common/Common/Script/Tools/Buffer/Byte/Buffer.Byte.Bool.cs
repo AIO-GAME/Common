@@ -21,6 +21,7 @@ namespace AIO
         /// <inheritdoc/>
         public void WriteBoolArray(ICollection<bool> value, bool reverse = false)
         {
+            if (value == null) { WriteLen(-1); return; }
             WriteLen(value.Count);
             AutomaticExpansion(value.Count);
             if (reverse)
@@ -40,7 +41,8 @@ namespace AIO
         /// <inheritdoc/>
         public bool[] ReadBoolArray(bool reverse = false)
         {
-            var len   = ReadLen();
+            var len = ReadArrayCount();
+            if (len < 0) return null;
             var array = new bool[len];
             if (reverse)
             {

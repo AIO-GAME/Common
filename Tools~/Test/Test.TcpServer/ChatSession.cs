@@ -6,11 +6,14 @@
 
 using System;
 using System.Net.Sockets;
+using System.IO;
 using AIO;
 using AIO.Net;
 
 internal class ChatSession : TcpSession
 {
+    private readonly AIO.Net.TcpTextFrames frames = new AIO.Net.TcpTextFrames();
+
     public ChatSession(TcpServer server) :
         base(server)
     {
@@ -22,26 +25,31 @@ internal class ChatSession : TcpSession
 
         // Send invite message
         const string message = "Hello from TCP chat! Please send a message or '!' to disconnect the client!";
-        this.SendAsync(message);
+        SendAsync(TcpTextFrames.Encode(message).ToArray());
     }
 
     protected override void OnDisconnected()
     {
+        if (!frames.Finish()) Console.Error.WriteLine("Disconnected during a text frame.");
         Console.WriteLine($"Chat TCP session with Id {Id} disconnected!");
     }
 
     protected override void OnReceived(byte[] buffer, int offset, int size)
     {
-        var data = new BufferByte(buffer, offset, size);
-        var message = data.ReadStringUTF8();
-        Console.WriteLine("Incoming: {0}", message);
-
-        // Multicast message to all connected sessions
-        Server.Multicast(message);
-
-        // If the buffer starts with '!' the disconnect the current session
-        if (message == "!")
+        try { frames.Append(buffer, offset, size, OnMessage); }
+        catch (InvalidDataException error)
+        {
+            Console.Error.WriteLine(error.Message);
             Disconnect();
+        }
+    }
+
+    private void OnMessage(string message)
+    {
+        if (!IsConnected) return;
+        Console.WriteLine("Incoming: {0}", message);
+        Server.Multicast(TcpTextFrames.Encode(message));
+        if (message == "!") Disconnect();
     }
 
     protected override void OnError(SocketError error)

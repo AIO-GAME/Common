@@ -3,7 +3,6 @@
 using System;
 using System.Collections;
 using System.Collections.Generic;
-using System.Linq;
 
 #endregion
 
@@ -33,8 +32,8 @@ namespace AIO
         /// <param name="index">下标</param>
         public virtual T this[int index]
         {
-            get => Arrays[index];
-            set => Arrays[index] = value;
+            get => Arrays[PhysicalIndex(index)];
+            set => Arrays[PhysicalIndex(index)] = value;
         }
 
         /// <summary>
@@ -42,13 +41,16 @@ namespace AIO
         /// </summary>
         /// <param name="item">元素</param>
         /// <returns>-1未找到指定下标</returns>
-        public int IndexOf(T item)
+        public virtual int IndexOf(T item)
         {
-            for (var i = 0; i < WriteIndex; i++)
-                if (Arrays[i].Equals(item))
-                    return i;
+            var index = Array.IndexOf(Arrays, item, ReadIndex, Count);
+            return index < 0 ? -1 : index - ReadIndex;
+        }
 
-            return -1;
+        private int PhysicalIndex(int index)
+        {
+            if ((uint)index >= (uint)Count) throw new ArgumentOutOfRangeException(nameof(index));
+            return ReadIndex + index;
         }
 
         /// <summary>
@@ -57,18 +59,14 @@ namespace AIO
         /// <param name="index">下标</param>
         /// <param name="item">元素</param>
         /// <exception cref="IndexOutOfRangeException">数组越界</exception>
-        public void Insert(int index, T item)
+        public virtual void Insert(int index, T item)
         {
-            if (index < 0 || index > WriteIndex) throw new IndexOutOfRangeException();
-            if (index < WriteIndex)
-            {
-                WriteIndex++;
-                var copy = new byte[WriteIndex - index];
-                Array.Copy(Arrays, index, copy, 0, copy.Length);
-                Array.Copy(copy, 0, Arrays, index + 1, copy.Length);
-            }
-
-            Arrays[index] = item;
+            if ((uint)index > (uint)Count) throw new ArgumentOutOfRangeException(nameof(index));
+            Capacity = checked(WriteIndex + 1);
+            int position = ReadIndex + index;
+            Array.Copy(Arrays, position, Arrays, position + 1, WriteIndex - position);
+            Arrays[position] = item;
+            WriteIndex++;
         }
 
         /// <summary>
@@ -76,68 +74,59 @@ namespace AIO
         /// </summary>
         /// <param name="index">下标</param>
         /// <exception cref="IndexOutOfRangeException">数组越界</exception>
-        public void RemoveAt(int index)
+        public virtual void RemoveAt(int index)
         {
-            if (index < 0 || index > WriteIndex) throw new IndexOutOfRangeException();
-            if (index < WriteIndex)
-            {
-                WriteIndex--;
-                var copy = new byte[WriteIndex - index - 1];
-                Array.Copy(Arrays, index + 1, copy, 0, copy.Length);
-                Array.Copy(copy, 0, Arrays, index, copy.Length);
-            }
+            int position = PhysicalIndex(index);
+            Array.Copy(Arrays, position + 1, Arrays, position, WriteIndex - position - 1);
+            Arrays[--WriteIndex] = default;
         }
 
         /// <summary>
         /// 添加指定元素
         /// </summary>
         /// <param name="item">元素</param>
-        public void Add(T item) { Insert(WriteIndex, item); }
+        public virtual void Add(T item) { Insert(Count, item); }
 
         /// <summary>
         /// 确定序列是否包含指定的元素使用的默认相等比较器。
         /// </summary>
         /// <param name="item">要在其中定位某个值的序列。</param>
         /// <returns>true 如果源序列包含具有指定的值; 的元素否则为 false。</returns>
-        public bool Contains(T item) { return Arrays.Contains(item); }
+        public virtual bool Contains(T item) { return IndexOf(item) >= 0; }
 
         /// <summary>
         /// 复制
         /// </summary>
         /// <param name="array">目标数组</param>
         /// <param name="arrayIndex">数组下标</param>
-        public void CopyTo(T[] array, int arrayIndex) { Array.Copy(array, arrayIndex, Arrays, 0, WriteIndex); }
+        public virtual void CopyTo(T[] array, int arrayIndex) { Array.Copy(Arrays, ReadIndex, array, arrayIndex, Count); }
 
         /// <summary>
         /// 移除指定元素
         /// </summary>
         /// <param name="item">元素</param>
         /// <returns>true 移除成功 false 集合不包含该元素</returns>
-        public bool Remove(T item)
+        public virtual bool Remove(T item)
         {
-            for (var index = 0; index < WriteIndex; index++)
-                if (Arrays[index].Equals(item))
-                {
-                    RemoveAt(index);
-                    return true;
-                }
-
-            return false;
+            int index = IndexOf(item);
+            if (index < 0) return false;
+            RemoveAt(index);
+            return true;
         }
 
         /// <summary>
         /// 获取迭代器
         /// </summary>
         /// <returns>返回指定元素</returns>
-        public IEnumerator<T> GetEnumerator()
+        public virtual IEnumerator<T> GetEnumerator()
         {
-            for (var index = 0; index < Arrays.Length; index++)
+            for (var index = ReadIndex; index < WriteIndex; index++)
             {
                 yield return Arrays[index];
             }
         }
 
-        IEnumerator IEnumerable.GetEnumerator() { return Arrays.GetEnumerator(); }
+        IEnumerator IEnumerable.GetEnumerator() { return GetEnumerator(); }
 
         #endregion
     }
