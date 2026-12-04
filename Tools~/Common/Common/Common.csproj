@@ -756,8 +756,12 @@
         <Compile Include="Script\Handle\Progress\Interface\IProgressReport.cs" />
         <Compile Include="Script\Handle\Random\MGRandom.cs" />
         <Compile Include="Script\Handle\Random\RandomItem.cs" />
-        <Compile Include="Script\Helper\Database\U.Encrypt.cs" />
         <Compile Include="Script\Helper\Database\U.FileID.cs" />
+        <Compile Include="Script\Helper\Encryption\AES.cs" />
+        <Compile Include="Script\Helper\Encryption\IEncrypt.cs" />
+        <Compile Include="Script\Helper\Encryption\Encryption.cs" />
+        <Compile Include="Script\Helper\Encryption\RC4.cs" />
+        <Compile Include="Script\Helper\Encryption\XOR.cs" />
         <Compile Include="Script\Helper\Exception\AExpNetGetResponseStream.cs" />
         <Compile Include="Script\Helper\IO\Base\IO.GetDir.cs" />
         <Compile Include="Script\Helper\IO\Base\IO.GetFile.cs" />

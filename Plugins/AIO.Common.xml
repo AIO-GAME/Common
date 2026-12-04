@@ -9815,29 +9815,6 @@
             Utils 工具库
             </summary>
         </member>
-        <member name="T:AIO.AHelper.Encrypt">
-            <summary>
-            Encrypt 加密
-            </summary>
-        </member>
-        <member name="M:AIO.AHelper.Encrypt.HmacSHA256ToBase64(System.String,System.String,System.Text.Encoding)">
-            <summary>
-            HmacSHA256 单向散列函数
-            </summary>
-            <param name="secret">签名</param>
-            <param name="signKey">签名字符串</param>
-            <param name="encoding">编码</param>
-            <returns>签名</returns>
-        </member>
-        <member name="M:AIO.AHelper.Encrypt.HmacSHA256(System.String,System.String,System.Text.Encoding)">
-            <summary>
-            HmacSHA256 单向散列函数
-            </summary>
-            <param name="secret">签名</param>
-            <param name="signKey">签名字符串</param>
-            <param name="encoding">编码</param>
-            <returns>签名</returns>
-        </member>
         <member name="T:AIO.AHelper.FileID">
             <summary>
             Unity File ID MD4 算法
@@ -9862,6 +9839,29 @@
             计算类型的 FileID
             </summary>
             <returns>fileid</returns>
+        </member>
+        <member name="T:AIO.AHelper.Encrypt">
+            <summary>
+            Encrypt 加密
+            </summary>
+        </member>
+        <member name="M:AIO.AHelper.Encrypt.HmacSHA256ToBase64(System.String,System.String,System.Text.Encoding)">
+            <summary>
+            HmacSHA256 单向散列函数
+            </summary>
+            <param name="secret">签名</param>
+            <param name="signKey">签名字符串</param>
+            <param name="encoding">编码</param>
+            <returns>签名</returns>
+        </member>
+        <member name="M:AIO.AHelper.Encrypt.HmacSHA256(System.String,System.String,System.Text.Encoding)">
+            <summary>
+            HmacSHA256 单向散列函数
+            </summary>
+            <param name="secret">签名</param>
+            <param name="signKey">签名字符串</param>
+            <param name="encoding">编码</param>
+            <returns>签名</returns>
         </member>
         <member name="T:AIO.AHelper.IO">
             <summary>
@@ -15443,6 +15443,102 @@
             <summary>
             获取系统启动后 经过的毫秒数
             </summary>
+        </member>
+        <member name="T:AIO.AEncrypt">
+            <summary>
+            Encrypt 加密
+            </summary>
+        </member>
+        <member name="M:AIO.AEncrypt.Encryption.Encrypt(System.String,System.String)">
+            <summary>
+            加密
+            </summary>
+            <param name="key">密钥</param>
+            <param name="original">原始内容</param>
+        </member>
+        <member name="M:AIO.AEncrypt.Encryption.Decrypt(System.String,System.String)">
+            <summary>
+            解密
+            </summary>
+            <param name="key">密钥</param>
+            <param name="original">原始内容</param>
+        </member>
+        <member name="T:AIO.AEncrypt.RC4">
+            <summary>
+            XOR 加密/解密
+            </summary>
+        </member>
+        <member name="M:AIO.AEncrypt.RC4.KSA(System.Byte[],System.Byte[])">
+            <summary>
+            RC4 密钥调度算法 (KSA)
+            </summary>
+        </member>
+        <member name="M:AIO.AEncrypt.RC4.PRGA(System.Byte[],System.Int32)">
+            <summary>
+            RC4 伪随机生成算法 (PRGA)
+            </summary>
+        </member>
+        <member name="M:AIO.AEncrypt.RC4.RC4Crypt(System.Byte[],System.Byte[])">
+            <summary>
+            RC4 加密/解密 (RC4 对称，加密和解密相同)
+            </summary>
+        </member>
+        <member name="T:AIO.AEncrypt.XOR">
+            <summary>
+            XOR 加密/解密
+            </summary>
+        </member>
+        <member name="M:AIO.AEncrypt.XOR.Crypt(System.Byte[],System.Byte[])">
+            <summary>
+            XOR 加密/解密 (XOR 具有对称性，加密和解密使用同一方法)
+            </summary>
+        </member>
+        <member name="T:AIO.IEncrypt">
+            <summary>
+            Encrypt 加密/解密
+            </summary>
+        </member>
+        <member name="P:AIO.IEncrypt.Key">
+            <summary>
+            加密/解密的key
+            </summary>
+        </member>
+        <member name="P:AIO.IEncrypt.Original">
+            <summary>
+            原始字符串
+            </summary>
+        </member>
+        <member name="M:AIO.IEncrypt.Update(System.String)">
+            <summary>
+            更新加密/解密的key和原始字符串
+            </summary>
+            <param name="key">密钥</param>
+        </member>
+        <member name="M:AIO.IEncrypt.Encrypt(System.String)">
+            <summary>
+            加密
+            </summary>
+            <param name="original">原始内容</param>
+        </member>
+        <member name="M:AIO.IEncrypt.Decrypt(System.String)">
+            <summary>
+            解密
+            </summary>
+            <param name="original">原始内容</param>
+        </member>
+        <member name="M:AIO.IEncrypt.Encrypt(System.String,System.String)">
+            <summary>
+            加密
+            </summary>
+            <param name="key">密钥</param>
+            <param name="original">原始内容</param>
+        </member>
+        <member name="M:AIO.IEncrypt.Decrypt(System.String,System.String)">
+            <summary>
+            解密
+            </summary>
+            <param name="key">密钥</param>
+            <param name="original">原始内容</param>
         </member>
         <member name="T:AIO.AExpNetGetResponseStream">
             <summary>

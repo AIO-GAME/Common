@@ -320,11 +320,6 @@
             注册单例
             </summary>
         </member>
-        <member name="M:AIO.MonoSingleton`1.Register1">
-            <summary>
-            注册单例
-            </summary>
-        </member>
         <member name="M:AIO.MonoSingleton`1.RegisterAsync">
             <summary>
             注册单例
