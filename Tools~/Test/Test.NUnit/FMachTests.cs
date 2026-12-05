@@ -545,6 +545,65 @@ namespace ALL.Test
             }
         }
 
+        private static bool RefRawInverse(System.Numerics.BigInteger[,] a, out long[] result)
+        {
+            int n = a.GetLength(0);
+            result = new long[n*n];
+            var determinant = RefDet(a);
+            if (determinant.IsZero) return false;
+            for (int row = 0; row < n; row++) for (int col = 0; col < n; col++)
+            {
+                var minor = new System.Numerics.BigInteger[n-1,n-1];
+                for (int r = 0, rr = 0; r < n; r++)
+                {
+                    if (r == col) continue;
+                    for (int c = 0, cc = 0; c < n; c++) if (c != row) minor[rr,cc++] = a[r,c];
+                    rr++;
+                }
+                var numerator = RefDet(minor) << 64;
+                if (((row + col) & 1) != 0) numerator = -numerator;
+                var value = System.Numerics.BigInteger.DivRem(numerator, determinant, out var rem);
+                if (System.Numerics.BigInteger.Abs(rem) * 2 >= System.Numerics.BigInteger.Abs(determinant))
+                    value += numerator.Sign == determinant.Sign ? 1 : -1;
+                if (value > FP.MaxValue.RawValue || value < FP.MinValue.RawValue) return false;
+                result[row*n+col] = (long)value;
+            }
+            return true;
+        }
+
+        [Test]
+        public void FractionalInversesMatchReferenceAcrossSharedBitScales()
+        {
+            var rng = new Random(8027);
+            foreach (int shift in new[] { 0, 1, 8, 16, 24, 30, 32, 45, 59 })
+            foreach (int n in new[] { 3, 4 })
+            for (int iteration = 0; iteration < 45; iteration++)
+            {
+                var a = new System.Numerics.BigInteger[n,n]; var f = new FP[n,n];
+                for (int r = 0; r < n; r++) for (int c = 0; c < n; c++)
+                {
+                    long raw = ((long)rng.Next(-5, 6)) << shift;
+                    a[r,c] = raw; f[r,c] = FP.FromRaw(raw);
+                }
+                bool expected = RefRawInverse(a, out long[] want);
+                bool actual; long[] got;
+                if (n == 3)
+                {
+                    var m = new TSMatrix(f[0,0],f[0,1],f[0,2],f[1,0],f[1,1],f[1,2],f[2,0],f[2,1],f[2,2]);
+                    actual = TSMatrix.TryInverse(m, out var x);
+                    got = new[] {x.M11.RawValue,x.M12.RawValue,x.M13.RawValue,x.M21.RawValue,x.M22.RawValue,x.M23.RawValue,x.M31.RawValue,x.M32.RawValue,x.M33.RawValue};
+                }
+                else
+                {
+                    var m = new TSMatrix4x4(f[0,0],f[0,1],f[0,2],f[0,3],f[1,0],f[1,1],f[1,2],f[1,3],f[2,0],f[2,1],f[2,2],f[2,3],f[3,0],f[3,1],f[3,2],f[3,3]);
+                    actual = TSMatrix4x4.TryInverse(m, out var x);
+                    got = new[] {x.M11.RawValue,x.M12.RawValue,x.M13.RawValue,x.M14.RawValue,x.M21.RawValue,x.M22.RawValue,x.M23.RawValue,x.M24.RawValue,x.M31.RawValue,x.M32.RawValue,x.M33.RawValue,x.M34.RawValue,x.M41.RawValue,x.M42.RawValue,x.M43.RawValue,x.M44.RawValue};
+                }
+                Assert.That(actual, Is.EqualTo(expected), "n="+n+" shift="+shift+" case="+iteration);
+                if (actual) Assert.That(got, Is.EqualTo(want), "n="+n+" shift="+shift+" case="+iteration);
+            }
+        }
+
         [Test]
         public void SmoothDampDefaultSpeedMovesTowardTarget()
         {

@@ -344,12 +344,7 @@ namespace AIO.FMach
             if (handled) return diagonalResult;
             bool smallResult = FixedWide.TrySmallInverse(matrix, out result, out handled);
             if (handled) return smallResult;
-            FP[,] a = { {matrix.M11,matrix.M12,matrix.M13,matrix.M14}, {matrix.M21,matrix.M22,matrix.M23,matrix.M24},
-                        {matrix.M31,matrix.M32,matrix.M33,matrix.M34}, {matrix.M41,matrix.M42,matrix.M43,matrix.M44} };
-            if (!FixedWide.TryInverse(a, out FP[,] b)) { result = default(TSMatrix4x4); return false; }
-            result = new TSMatrix4x4(b[0,0],b[0,1],b[0,2],b[0,3], b[1,0],b[1,1],b[1,2],b[1,3],
-                                     b[2,0],b[2,1],b[2,2],b[2,3], b[3,0],b[3,1],b[3,2],b[3,3]);
-            return true;
+            return FixedWide.TryWideInverse(matrix, out result);
         }
 
         /// <summary>Inverts the matrix; returns all PositiveInfinity when TryInverse fails.</summary>

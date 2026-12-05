@@ -5,29 +5,6 @@ namespace AIO.FMach
     // Wide intermediates keep matrix determinants exact in raw integer units.
     internal static class FixedWide
     {
-        // Cofactors are read directly from the original matrix; no temporary minor arrays.
-        private static BigInteger Cofactor(BigInteger[,] matrix, int n, int row, int column)
-        {
-            int r0 = row == 0 ? 1 : 0;
-            int r1 = row <= 1 ? 2 : 1;
-            int c0 = column == 0 ? 1 : 0;
-            int c1 = column <= 1 ? 2 : 1;
-            BigInteger minor;
-            if (n == 3)
-            {
-                minor = matrix[r0,c0] * matrix[r1,c1] - matrix[r0,c1] * matrix[r1,c0];
-            }
-            else
-            {
-                int r2 = row <= 2 ? 3 : 2;
-                int c2 = column <= 2 ? 3 : 2;
-                minor = matrix[r0,c0] * (matrix[r1,c1] * matrix[r2,c2] - matrix[r1,c2] * matrix[r2,c1])
-                      - matrix[r0,c1] * (matrix[r1,c0] * matrix[r2,c2] - matrix[r1,c2] * matrix[r2,c0])
-                      + matrix[r0,c2] * (matrix[r1,c0] * matrix[r2,c1] - matrix[r1,c1] * matrix[r2,c0]);
-            }
-            return ((row + column) & 1) == 0 ? minor : -minor;
-        }
-
         // Diagonal matrices have exact reciprocal entries and need neither arrays nor BigInteger.
         private static bool TryReciprocal(FP value, out FP inverse)
         {
@@ -158,34 +135,195 @@ namespace AIO.FMach
             return true;
         }
 
-        // Computes and rounds the exact rational inverse, then rejects out-of-range results.
-        internal static bool TryInverse(FP[,] input, out FP[,] output)
+        // Removing a shared binary factor keeps the exact integer problem smaller.
+        private static int CommonShift(ulong bits)
         {
-            int n = input.GetLength(0);
-            output = null;
-            var a = new BigInteger[n, n];
-            for (int i = 0; i < n; i++)
-                for (int j = 0; j < n; j++)
-                {
-                    if (FP.IsNaN(input[i, j]) || FP.IsInfinity(input[i, j])) return false;
-                    a[i, j] = input[i, j].RawValue;
-                }
-            BigInteger det = BigInteger.Zero;
-            for (int column = 0; column < n; column++) det += a[0,column] * Cofactor(a, n, 0, column);
+            if (bits == 0) return 0;
+            int count = 0;
+            while ((bits & 1UL) == 0) { bits >>= 1; count++; }
+            return count;
+        }
+
+        private static bool Finite(long raw)
+        {
+            return raw != long.MinValue && raw != long.MinValue + 1 && raw != long.MaxValue;
+        }
+
+        private static BigInteger Det2(BigInteger a, BigInteger b, BigInteger c, BigInteger d)
+        { return a * d - b * c; }
+
+        private static BigInteger Det3(BigInteger a, BigInteger b, BigInteger c, BigInteger d, BigInteger e, BigInteger f, BigInteger g, BigInteger h, BigInteger i)
+        { return a * (e*i-f*h) - b * (d*i-f*g) + c * (d*h-e*g); }
+
+        // Rounds the exact rational result halfway away from zero and rejects reserved or overflowing values.
+        private static bool TryRatio(BigInteger cofactor, BigInteger determinant, BigInteger absDeterminant, int shift, out FP result)
+        {
+            result = FP.Zero;
+            if (cofactor.IsZero) return true;
+            BigInteger numerator = cofactor << shift;
+            BigInteger value = BigInteger.DivRem(numerator, determinant, out BigInteger remainder);
+            if ((BigInteger.Abs(remainder) << 1) >= absDeterminant)
+                value += numerator.Sign == determinant.Sign ? BigInteger.One : -BigInteger.One;
+            if (value > FP.MaxValue.RawValue || value < FP.MinValue.RawValue) return false;
+            result = FP.FromRaw((long)value);
+            return true;
+        }
+
+        // The cofactors are computed once and reused for determinant and adjugate.
+        internal static bool TryWideInverse(TSMatrix matrix, out TSMatrix result)
+        {
+            result = default(TSMatrix);
+            long r00 = matrix.M11.RawValue;
+            long r01 = matrix.M12.RawValue;
+            long r02 = matrix.M13.RawValue;
+            long r10 = matrix.M21.RawValue;
+            long r11 = matrix.M22.RawValue;
+            long r12 = matrix.M23.RawValue;
+            long r20 = matrix.M31.RawValue;
+            long r21 = matrix.M32.RawValue;
+            long r22 = matrix.M33.RawValue;
+            if (!Finite(r00) ||
+                !Finite(r01) ||
+                !Finite(r02) ||
+                !Finite(r10) ||
+                !Finite(r11) ||
+                !Finite(r12) ||
+                !Finite(r20) ||
+                !Finite(r21) ||
+                !Finite(r22)) return false;
+            int common = CommonShift((ulong)r00 | (ulong)r01 | (ulong)r02 | (ulong)r10 | (ulong)r11 | (ulong)r12 | (ulong)r20 | (ulong)r21 | (ulong)r22);
+            BigInteger v00 = r00 >> common;
+            BigInteger v01 = r01 >> common;
+            BigInteger v02 = r02 >> common;
+            BigInteger v10 = r10 >> common;
+            BigInteger v11 = r11 >> common;
+            BigInteger v12 = r12 >> common;
+            BigInteger v20 = r20 >> common;
+            BigInteger v21 = r21 >> common;
+            BigInteger v22 = r22 >> common;
+            BigInteger c00 = Det2(v11,v12,v21,v22);
+            BigInteger c01 = -Det2(v10,v12,v20,v22);
+            BigInteger c02 = Det2(v10,v11,v20,v21);
+            BigInteger c10 = -Det2(v01,v02,v21,v22);
+            BigInteger c11 = Det2(v00,v02,v20,v22);
+            BigInteger c12 = -Det2(v00,v01,v20,v21);
+            BigInteger c20 = Det2(v01,v02,v11,v12);
+            BigInteger c21 = -Det2(v00,v02,v10,v12);
+            BigInteger c22 = Det2(v00,v01,v10,v11);
+            BigInteger det = v00 * c00 + v01 * c01 + v02 * c02;
             if (det.IsZero) return false;
-            var inverse = new FP[n, n];
-            for (int i = 0; i < n; i++)
-                for (int j = 0; j < n; j++)
-                {
-                    BigInteger numerator = Cofactor(a, n, j, i) << 64;
-                    BigInteger remainder;
-                    BigInteger value = BigInteger.DivRem(numerator, det, out remainder);
-                    if (BigInteger.Abs(remainder) * 2 >= BigInteger.Abs(det))
-                        value += numerator.Sign == det.Sign ? BigInteger.One : -BigInteger.One;
-                    if (value > FP.MaxValue.RawValue || value < FP.MinValue.RawValue) return false;
-                    inverse[i, j] = FP.FromRaw((long)value);
-                }
-            output = inverse;
+            BigInteger absDet = BigInteger.Abs(det);
+            int resultShift = 64 - common;
+            if (!TryRatio(c00, det, absDet, resultShift, out FP o00) ||
+                !TryRatio(c10, det, absDet, resultShift, out FP o01) ||
+                !TryRatio(c20, det, absDet, resultShift, out FP o02) ||
+                !TryRatio(c01, det, absDet, resultShift, out FP o10) ||
+                !TryRatio(c11, det, absDet, resultShift, out FP o11) ||
+                !TryRatio(c21, det, absDet, resultShift, out FP o12) ||
+                !TryRatio(c02, det, absDet, resultShift, out FP o20) ||
+                !TryRatio(c12, det, absDet, resultShift, out FP o21) ||
+                !TryRatio(c22, det, absDet, resultShift, out FP o22)) return false;
+            result = new TSMatrix(
+                o00, o01, o02,
+                o10, o11, o12,
+                o20, o21, o22);
+            return true;
+        }
+
+        // The cofactors are computed once and reused for determinant and adjugate.
+        internal static bool TryWideInverse(TSMatrix4x4 matrix, out TSMatrix4x4 result)
+        {
+            result = default(TSMatrix4x4);
+            long r00 = matrix.M11.RawValue;
+            long r01 = matrix.M12.RawValue;
+            long r02 = matrix.M13.RawValue;
+            long r03 = matrix.M14.RawValue;
+            long r10 = matrix.M21.RawValue;
+            long r11 = matrix.M22.RawValue;
+            long r12 = matrix.M23.RawValue;
+            long r13 = matrix.M24.RawValue;
+            long r20 = matrix.M31.RawValue;
+            long r21 = matrix.M32.RawValue;
+            long r22 = matrix.M33.RawValue;
+            long r23 = matrix.M34.RawValue;
+            long r30 = matrix.M41.RawValue;
+            long r31 = matrix.M42.RawValue;
+            long r32 = matrix.M43.RawValue;
+            long r33 = matrix.M44.RawValue;
+            if (!Finite(r00) ||
+                !Finite(r01) ||
+                !Finite(r02) ||
+                !Finite(r03) ||
+                !Finite(r10) ||
+                !Finite(r11) ||
+                !Finite(r12) ||
+                !Finite(r13) ||
+                !Finite(r20) ||
+                !Finite(r21) ||
+                !Finite(r22) ||
+                !Finite(r23) ||
+                !Finite(r30) ||
+                !Finite(r31) ||
+                !Finite(r32) ||
+                !Finite(r33)) return false;
+            int common = CommonShift((ulong)r00 | (ulong)r01 | (ulong)r02 | (ulong)r03 | (ulong)r10 | (ulong)r11 | (ulong)r12 | (ulong)r13 | (ulong)r20 | (ulong)r21 | (ulong)r22 | (ulong)r23 | (ulong)r30 | (ulong)r31 | (ulong)r32 | (ulong)r33);
+            BigInteger v00 = r00 >> common;
+            BigInteger v01 = r01 >> common;
+            BigInteger v02 = r02 >> common;
+            BigInteger v03 = r03 >> common;
+            BigInteger v10 = r10 >> common;
+            BigInteger v11 = r11 >> common;
+            BigInteger v12 = r12 >> common;
+            BigInteger v13 = r13 >> common;
+            BigInteger v20 = r20 >> common;
+            BigInteger v21 = r21 >> common;
+            BigInteger v22 = r22 >> common;
+            BigInteger v23 = r23 >> common;
+            BigInteger v30 = r30 >> common;
+            BigInteger v31 = r31 >> common;
+            BigInteger v32 = r32 >> common;
+            BigInteger v33 = r33 >> common;
+            BigInteger c00 = Det3(v11,v12,v13,v21,v22,v23,v31,v32,v33);
+            BigInteger c01 = -Det3(v10,v12,v13,v20,v22,v23,v30,v32,v33);
+            BigInteger c02 = Det3(v10,v11,v13,v20,v21,v23,v30,v31,v33);
+            BigInteger c03 = -Det3(v10,v11,v12,v20,v21,v22,v30,v31,v32);
+            BigInteger c10 = -Det3(v01,v02,v03,v21,v22,v23,v31,v32,v33);
+            BigInteger c11 = Det3(v00,v02,v03,v20,v22,v23,v30,v32,v33);
+            BigInteger c12 = -Det3(v00,v01,v03,v20,v21,v23,v30,v31,v33);
+            BigInteger c13 = Det3(v00,v01,v02,v20,v21,v22,v30,v31,v32);
+            BigInteger c20 = Det3(v01,v02,v03,v11,v12,v13,v31,v32,v33);
+            BigInteger c21 = -Det3(v00,v02,v03,v10,v12,v13,v30,v32,v33);
+            BigInteger c22 = Det3(v00,v01,v03,v10,v11,v13,v30,v31,v33);
+            BigInteger c23 = -Det3(v00,v01,v02,v10,v11,v12,v30,v31,v32);
+            BigInteger c30 = -Det3(v01,v02,v03,v11,v12,v13,v21,v22,v23);
+            BigInteger c31 = Det3(v00,v02,v03,v10,v12,v13,v20,v22,v23);
+            BigInteger c32 = -Det3(v00,v01,v03,v10,v11,v13,v20,v21,v23);
+            BigInteger c33 = Det3(v00,v01,v02,v10,v11,v12,v20,v21,v22);
+            BigInteger det = v00 * c00 + v01 * c01 + v02 * c02 + v03 * c03;
+            if (det.IsZero) return false;
+            BigInteger absDet = BigInteger.Abs(det);
+            int resultShift = 64 - common;
+            if (!TryRatio(c00, det, absDet, resultShift, out FP o00) ||
+                !TryRatio(c10, det, absDet, resultShift, out FP o01) ||
+                !TryRatio(c20, det, absDet, resultShift, out FP o02) ||
+                !TryRatio(c30, det, absDet, resultShift, out FP o03) ||
+                !TryRatio(c01, det, absDet, resultShift, out FP o10) ||
+                !TryRatio(c11, det, absDet, resultShift, out FP o11) ||
+                !TryRatio(c21, det, absDet, resultShift, out FP o12) ||
+                !TryRatio(c31, det, absDet, resultShift, out FP o13) ||
+                !TryRatio(c02, det, absDet, resultShift, out FP o20) ||
+                !TryRatio(c12, det, absDet, resultShift, out FP o21) ||
+                !TryRatio(c22, det, absDet, resultShift, out FP o22) ||
+                !TryRatio(c32, det, absDet, resultShift, out FP o23) ||
+                !TryRatio(c03, det, absDet, resultShift, out FP o30) ||
+                !TryRatio(c13, det, absDet, resultShift, out FP o31) ||
+                !TryRatio(c23, det, absDet, resultShift, out FP o32) ||
+                !TryRatio(c33, det, absDet, resultShift, out FP o33)) return false;
+            result = new TSMatrix4x4(
+                o00, o01, o02, o03,
+                o10, o11, o12, o13,
+                o20, o21, o22, o23,
+                o30, o31, o32, o33);
             return true;
         }
 

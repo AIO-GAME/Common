@@ -8,6 +8,8 @@ using UnityEngine;
 public sealed class FMachRuntimeProbe : MonoBehaviour
 {
     private static ulong hash = 14695981039346656037UL;
+    private static readonly TSMatrix Dense3 = new TSMatrix((FP)1.125m,(FP)0.25m,(FP)(-0.125m), (FP)0.375m,(FP)1.5m,(FP)0.0625m, (FP)(-0.25m),(FP)0.125m,(FP)1.25m);
+    private static readonly TSMatrix4x4 Dense4 = new TSMatrix4x4((FP)1.125m,(FP)0.25m,(FP)(-0.125m),(FP)0.5m, (FP)0.375m,(FP)1.5m,(FP)0.0625m,(FP)0.25m, (FP)(-0.25m),(FP)0.125m,(FP)1.25m,(FP)(-0.5m), (FP)0.0625m,(FP)0.125m,(FP)0.25m,(FP)1.5m);
     private static long sink;
     private static readonly StringBuilder values = new StringBuilder();
     private static void Mix(long value)
@@ -67,6 +69,11 @@ public sealed class FMachRuntimeProbe : MonoBehaviour
                 Check(TSMatrix.TryInverse(m3, out var inverse3), "fractional inverse");
                 Mix(inverse3.M11.RawValue); Mix(inverse3.M12.RawValue);
             }
+            Check(TSMatrix.TryInverse(Dense3, out var denseInverse3), "dense3 inverse");
+            Mix(denseInverse3.M11.RawValue); Mix(denseInverse3.M12.RawValue); Mix(denseInverse3.M13.RawValue);
+            Mix(denseInverse3.M21.RawValue); Mix(denseInverse3.M22.RawValue); Mix(denseInverse3.M23.RawValue);
+            Mix(denseInverse3.M31.RawValue); Mix(denseInverse3.M32.RawValue); Mix(denseInverse3.M33.RawValue);
+            Check(TSMatrix4x4.TryInverse(Dense4, out var denseInverse4), "dense4 inverse"); Add(denseInverse4);
             string result = "status=ok\ncases=2000\nhash=" + hash.ToString("X16") + "\n";
             File.WriteAllText(path, result);
             File.WriteAllText(path + ".values", values.ToString());
@@ -74,6 +81,8 @@ public sealed class FMachRuntimeProbe : MonoBehaviour
             Timed("matrix3_integer", 20000, i => TSMatrix.Inverse(new TSMatrix(i%3+1,1,0,0,2,1,1,0,2)).M11.RawValue, perf);
             Timed("matrix3_fractional", 20000, i => TSMatrix.Inverse(new TSMatrix((FP)0.001m,0,0,0,1,0,0,0,1)).M11.RawValue, perf);
             Timed("matrix3_fractional_generic", 20000, i => TSMatrix.Inverse(new TSMatrix((FP)0.001m,FP.FromRaw(1),0,0,1,0,0,0,1)).M11.RawValue, perf);
+            Timed("matrix3_fractional_dense", 20000, i => TSMatrix.Inverse(Dense3).M11.RawValue, perf);
+            Timed("matrix4_fractional_dense", 20000, i => TSMatrix4x4.Inverse(Dense4).M11.RawValue, perf);
             Timed("matrix4_integer", 20000, i => TSMatrix4x4.Inverse(TSMatrix4x4.Identity).M11.RawValue, perf);
             Timed("distance3", 200000, i => TSVector.Distance(new TSVector(i%7,3,4),new TSVector(1,2,3)).RawValue, perf);
             File.WriteAllText(path + ".perf", perf.ToString());

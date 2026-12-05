@@ -22,8 +22,10 @@ foreach ($backend in @('Mono', 'Il2Cpp')) {
     & $unity run $ProjectPath --editor-version $EditorVersion --timeout 900 --log-file $buildLog --no-tail -- -nographics -executeMethod "FMachProbeBuild.$backend"
     if ($LASTEXITCODE -ne 0) { throw "$backend build failed; see $buildLog" }
     $result = Join-Path $ProjectPath "$backend-result.txt"
-    & $env:FMACH_PROBE_OUTPUT -batchmode -nographics -fmachOut $result -logFile (Join-Path $ProjectPath "$backend-player.log")
-    if ($LASTEXITCODE -ne 0 -or !(Test-Path -LiteralPath "$result.values") -or (Get-Content -LiteralPath $result -First 1) -ne 'status=ok') {
+    $playerLog = Join-Path $ProjectPath "$backend-player.log"
+    $playerArgs = @('-batchmode', '-nographics', '-fmachOut', ('"' + $result + '"'), '-logFile', ('"' + $playerLog + '"'))
+    $player = Start-Process -FilePath $env:FMACH_PROBE_OUTPUT -ArgumentList $playerArgs -Wait -PassThru -WindowStyle Hidden
+    if ($player.ExitCode -ne 0 -or !(Test-Path -LiteralPath "$result.values") -or (Get-Content -LiteralPath $result -First 1) -ne 'status=ok') {
         throw "$backend player failed; see result and player log in $ProjectPath"
     }
     Write-Host "$backend`: $(Get-Content -LiteralPath $result -Raw)"

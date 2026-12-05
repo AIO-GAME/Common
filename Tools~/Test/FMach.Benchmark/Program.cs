@@ -34,6 +34,10 @@ class Program
         Measure("Tan near pole", n, i => FP.Tan(FP.PiOver2 - FP.FromRaw(1000 + i % 10)).RawValue);
         Measure("Matrix3 inverse diagonal fractional", 20000, i => TSMatrix.Inverse(new TSMatrix((FP)0.001m, 0, 0, 0, 1, 0, 0, 0, 1)).M11.RawValue);
         Measure("Matrix3 inverse fractional generic", 20000, i => TSMatrix.Inverse(new TSMatrix((FP)0.001m, FP.FromRaw(1), 0, 0, 1, 0, 0, 0, 1)).M11.RawValue);
+        var dense3 = new TSMatrix((FP)1.125m,(FP)0.25m,(FP)(-0.125m),(FP)0.375m,(FP)1.5m,(FP)0.0625m,(FP)(-0.25m),(FP)0.125m,(FP)1.25m);
+        var dense4 = new TSMatrix4x4((FP)1.125m,(FP)0.25m,(FP)(-0.125m),(FP)0.5m,(FP)0.375m,(FP)1.5m,(FP)0.0625m,(FP)0.25m,(FP)(-0.25m),(FP)0.125m,(FP)1.25m,(FP)(-0.5m),(FP)0.0625m,(FP)0.125m,(FP)0.25m,(FP)1.5m);
+        Measure("Matrix3 fractional dense", 20000, i => TSMatrix.Inverse(dense3).M11.RawValue);
+        Measure("Matrix4 fractional dense", 20000, i => TSMatrix4x4.Inverse(dense4).M11.RawValue);
         Measure("Matrix4 inverse", 20000, i => TSMatrix4x4.Inverse(TSMatrix4x4.Identity).M11.RawValue);
         Measure("Matrix4 inverse integer general", 20000, i => TSMatrix4x4.Inverse(new TSMatrix4x4(1,2,3,0, 0,1,4,0, 5,6,0,0, 3,1,2,1)).M11.RawValue);
         Console.WriteLine("Checksum: " + checksum);
