@@ -6,7 +6,7 @@
     public class NetSettingClient : NetSetting
     {
         /// <summary>
-        /// Option: receive buffer limit/选项：接收缓冲区限制
+        /// Maximum asynchronous TCP read buffer size. A positive limit is reused for subsequent reads when full.
         /// </summary>
         public int ReceiveBufferLimit { get; set; } = 0;
 

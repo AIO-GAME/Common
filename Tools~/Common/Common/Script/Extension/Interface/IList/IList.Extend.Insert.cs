@@ -2,6 +2,7 @@
 
 using System;
 using System.Collections.Generic;
+using System.Linq;
 
 #endregion
 
@@ -19,9 +20,10 @@ namespace AIO
         {
             if (list is null) throw new ArgumentNullException(nameof(list));
             if (value is null) throw new ArgumentNullException(nameof(value));
-            if (list.Count <= index || list.Count == 0)
+            if (index < 0 || index > list.Count)
                 throw new IndexOutOfRangeException(nameof(index));
-            foreach (var item in value) list.Insert(index++, item);
+            var items = value.ToArray();
+            foreach (var item in items) list.Insert(index++, item);
         }
 
         /// <summary>
@@ -31,11 +33,10 @@ namespace AIO
         {
             if (list is null) throw new ArgumentNullException(nameof(list));
             if (value is null) throw new ArgumentNullException(nameof(value));
-            if (list.Count <= index || list.Count == 0)
+            if (index < 0 || index > list.Count)
                 throw new IndexOutOfRangeException(nameof(index));
-
-            for (var i = index; i < value.Count; i++)
-                list.Insert(i, value[i]);
+            var items = value.ToArray();
+            foreach (var item in items) list.Insert(index++, item);
         }
     }
 }

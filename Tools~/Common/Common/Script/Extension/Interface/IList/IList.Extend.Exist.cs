@@ -29,10 +29,9 @@ namespace AIO
             if (array is null) throw new ArgumentNullException(nameof(array));
             if (compare is null) throw new ArgumentNullException(nameof(compare));
 
-            var hashSet = new HashSet<T>();
-            foreach (var item in array)
-                if (!hashSet.Add(item) && compare(item, hashSet.First()))
-                    return true;
+            for (int i = 0; i < array.Count; i++)
+                for (int j = 0; j < i; j++)
+                    if (compare(array[i], array[j])) return true;
 
             return false;
         }

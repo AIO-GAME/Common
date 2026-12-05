@@ -14,7 +14,6 @@ using System.Security.Cryptography;
 using System.Text;
 using UnityEditor;
 using UnityEngine;
-using Object = UnityEngine.Object;
 
 #endregion
 
@@ -306,18 +305,7 @@ namespace AIO.UEditor
             public static void Free<T>(T window)
             where T : EditorWindow
             {
-                string title;
-                if (!window)
-                {
-                    title = typeof(T).Name;
-                    var attribute                = typeof(T).GetCustomAttribute<GWindowAttribute>(false);
-                    if (attribute != null) title = typeof(T).Name;
-                }
-                else
-                {
-                    title = window.titleContent.text;
-                }
-
+                string title = window ? window.titleContent.text : typeof(T).Name;
                 var key = GetWindowKey(typeof(T), title);
                 if (!WindowList.ContainsKey(key)) return;
                 WindowList.Remove(key);
@@ -391,13 +379,7 @@ namespace AIO.UEditor
                     return null;
                 }
 
-                if (string.IsNullOrEmpty(title.text))
-                {
-                    var attribute                = type.GetCustomAttribute<GWindowAttribute>(false);
-                    if (attribute != null) title = attribute.Title;
-                }
-
-                if (string.IsNullOrEmpty(title.text)) title.text = type.Name;
+                title = ResolveTitle(type, title, false);
 
                 var key = GetWindowKey(type, title.text);
                 if (!WindowList.ContainsKey(key) || !WindowList[key])
@@ -509,13 +491,7 @@ namespace AIO.UEditor
                     return null;
                 }
 
-                if (string.IsNullOrEmpty(title.text))
-                {
-                    var attribute                = type.GetCustomAttribute<GWindowAttribute>(false);
-                    if (attribute != null) title = attribute.GetTitle();
-                }
-
-                if (string.IsNullOrEmpty(title.text)) title.text = type.Name;
+                title = ResolveTitle(type, title, true);
 
                 var key = GetWindowKey(type, title.text);
                 if (!WindowList.ContainsKey(key) || WindowList[key] == null)
@@ -541,51 +517,71 @@ namespace AIO.UEditor
                 return WindowList[key];
             }
 
-            public static EditorWindow Open(GWindowAttribute attribute) => Open(attribute.RuntimeType, attribute.GetTitle(), attribute.DockType);
+            // The graph extension owns this attribute. Its older version exposes Title;
+            // newer versions also supply GetTitle() and DockType.
+            private const string GraphWindowAttributeName = "AIO.UEditor.GWindowAttribute";
 
-            private const BindingFlags PROPERTY_BIND =
-                BindingFlags.Public | BindingFlags.GetProperty | BindingFlags.Instance;
+            private static Type GraphAttributeType(Type type)
+            {
+                while (type != null && type.FullName != GraphWindowAttributeName) type = type.BaseType;
+                return type;
+            }
 
-            private static bool AddDock(Object instance, ICollection<Type> desiredDockNextTo)
+            private static GUIContent GraphTitle(Attribute attribute, bool loadIcon)
+            {
+                var type = attribute.GetType();
+                if (loadIcon && type.GetMethod("GetTitle", Type.EmptyTypes) is MethodInfo getTitle)
+                    return (GUIContent)getTitle.Invoke(attribute, null);
+                return (GUIContent)type.GetProperty("Title")?.GetValue(attribute);
+            }
+
+            private static GUIContent ResolveTitle(Type windowType, GUIContent title, bool loadIcon)
+            {
+                if (!string.IsNullOrEmpty(title?.text)) return title;
+                foreach (var metadata in windowType.GetCustomAttributesData())
+                {
+                    if (GraphAttributeType(metadata.AttributeType) == null) continue;
+                    var attribute = windowType.GetCustomAttribute(metadata.AttributeType, false);
+                    title = GraphTitle(attribute, loadIcon) ?? title;
+                    break;
+                }
+                if (!string.IsNullOrEmpty(title?.text)) return title;
+                return new GUIContent(title ?? GUIContent.none) { text = windowType.Name };
+            }
+
+            /// <summary>Opens the window described by the optional graph extension.</summary>
+            public static EditorWindow Open(Attribute attribute)
+            {
+                if (attribute == null) throw new ArgumentNullException(nameof(attribute));
+                var type = attribute.GetType();
+                if (GraphAttributeType(type) == null || !(type.GetField("RuntimeType")?.GetValue(attribute) is Type windowType))
+                    throw new ArgumentException("Expected a graph window attribute with a RuntimeType.", nameof(attribute));
+
+                var dock = type.GetProperty("DockType")?.GetValue(attribute) as ICollection<Type>;
+                return Open(windowType, GraphTitle(attribute, true), true, dock);
+            }
+
+            private static bool AddDock(EditorWindow window, ICollection<Type> desiredDockNextTo)
             {
                 if (desiredDockNextTo == null || desiredDockNextTo.Count == 0) return false;
-                var assembly = Assembly.GetAssembly(typeof(EditorWindow));
+                var dockArea = typeof(EditorWindow).Assembly.GetType("UnityEditor.DockArea");
+                var parent = typeof(EditorWindow).GetField("m_Parent", BindingFlags.Instance | BindingFlags.NonPublic);
+                var addTab = dockArea?.GetMethod("AddTab", BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic,
+                                                 null, new[] { typeof(EditorWindow), typeof(bool) }, null);
+                if (parent == null || addTab == null) return false;
 
-                var containerWindowType = assembly.GetType("UnityEditor.ContainerWindow");
-
-                if (!(containerWindowType?.GetProperty("windows", BindingFlags.Static | BindingFlags.Public | BindingFlags.GetProperty)?.
-                                           GetValue(null, null) is Array windowsObj)) return false;
-                var containerWindowRootView = containerWindowType.GetProperty("rootView", PROPERTY_BIND);
-                if (containerWindowRootView is null) return false;
-
-                var dockAreaType    = assembly.GetType("UnityEditor.DockArea");
-                var dockAreaMethods = dockAreaType?.GetMethods(BindingFlags.Public | BindingFlags.Instance);
-                var dockAreaMethodAddTab = dockAreaMethods?
-                                          .Where(dockAreaMethod => dockAreaMethod.Name == "AddTab").
-                                           FirstOrDefault(dockAreaMethod => dockAreaMethod.GetParameters().Length == 2);
-                if (dockAreaMethodAddTab is null) return false;
-
-                var viewType        = assembly.GetType("UnityEditor.View");
-                var viewAllChildren = viewType?.GetProperty("allChildren", PROPERTY_BIND);
-                if (viewAllChildren is null) return false;
-                var bind = BindingFlags.NonPublic | BindingFlags.Instance;
-                var type = instance.GetType();
-                foreach (var desired in desiredDockNextTo.Where(desired => desired == type))
+                foreach (var desired in desiredDockNextTo)
                 {
-                    foreach (var v1 in windowsObj.Cast<object>().Where(window => window != null).Where(window => !window.Equals(instance)).Select(window => containerWindowRootView.GetValue(window, null)).Where(v1 => v1 != null))
+                    if (desired == null || !typeof(EditorWindow).IsAssignableFrom(desired)) continue;
+                    foreach (EditorWindow peer in Resources.FindObjectsOfTypeAll(desired))
                     {
-                        if (!(viewAllChildren.GetValue(v1, null) is Array v2)) continue;
-                        foreach (var allChild in v2.Cast<object>().Where(allChild => allChild != null).Where(allChild => dockAreaType.IsInstanceOfType(allChild))
-                                )
-                        {
-                            if (!(dockAreaType.GetField("m_Panes", bind)?.GetValue(allChild) is List<EditorWindow> mPanes)) continue;
-                            if (mPanes.Where(item => item).Where(item => item != instance).All(item => item.GetType() != desired)) continue;
-                            dockAreaMethodAddTab.Invoke(allChild, new object[] { instance, false, });
-                            return true;
-                        }
+                        if (peer == window || peer.GetType() != desired) continue;
+                        var host = parent.GetValue(peer);
+                        if (!dockArea.IsInstanceOfType(host)) continue;
+                        addTab.Invoke(host, new object[] { window, true });
+                        return true;
                     }
                 }
-
                 return false;
             }
 

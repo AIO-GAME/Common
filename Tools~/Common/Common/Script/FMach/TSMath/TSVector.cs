@@ -112,7 +112,7 @@ namespace AIO.FMach
         /// <returns>Returns the squared length of the vector.</returns>
         public FP sqrMagnitude {
             get { 
-                return (((this.x * this.x) + (this.y * this.y)) + (this.z * this.z));
+                return FixedWide.LengthSquared(x, y, z, FP.Zero);
             }
         }
 
@@ -122,13 +122,16 @@ namespace AIO.FMach
         /// <returns>Returns the length of the vector.</returns>
         public FP magnitude {
             get {
-                FP num = ((this.x * this.x) + (this.y * this.y)) + (this.z * this.z);
-                return FP.Sqrt(num);
+                return FixedWide.Length(x, y, z, FP.Zero);
             }
         }
 
-        public static TSVector ClampMagnitude(TSVector vector, FP maxLength) {
-            return Normalize(vector) * maxLength;
+        /// <summary>Limits the length using a wide squared comparison, including when length exceeds MaxValue.</summary>
+        public static TSVector ClampMagnitude(TSVector vector, FP maxLength)
+        {
+            if (FP.IsNaN(maxLength) || FP.IsNaN(vector.x) || FP.IsNaN(vector.y) || FP.IsNaN(vector.z)) return new TSVector(FP.NaN);
+            if (maxLength <= FP.Zero) return default(TSVector);
+            return FixedWide.ExceedsLength(vector.x, vector.y, vector.z, FP.Zero, maxLength) ? Normalize(vector) * maxLength : vector;
         }
 
         /// <summary>
@@ -312,9 +315,11 @@ namespace AIO.FMach
             return result;
         }
 		
-		public static FP Distance(TSVector v1, TSVector v2) {
-			return FP.Sqrt ((v1.x - v2.x) * (v1.x - v2.x) + (v1.y - v2.y) * (v1.y - v2.y) + (v1.z - v2.z) * (v1.z - v2.z));
-		}
+        /// <summary>Distance with wide subtraction and saturation when the finite result is unrepresentable.</summary>
+        public static FP Distance(TSVector v1, TSVector v2)
+        {
+            return FixedWide.Distance(v1.x,v1.y,v1.z,FP.Zero,v2.x,v2.y,v2.z,FP.Zero,false);
+        }
 
         /// <summary>
         /// Gets a vector with the maximum x,y and z values of both vectors.
@@ -658,25 +663,15 @@ namespace AIO.FMach
         /// </summary>
         public void Normalize()
         {
-            FP num2 = ((this.x * this.x) + (this.y * this.y)) + (this.z * this.z);
-            FP num = FP.One / FP.Sqrt(num2);
-            this.x *= num;
-            this.y *= num;
-            this.z *= num;
+            FP w = FP.Zero;
+            FixedWide.Normalize(ref x, ref y, ref z, ref w);
         }
 
-        /// <summary>
-        /// Normalizes the given vector.
-        /// </summary>
-        /// <param name="value">The vector which should be normalized.</param>
-        /// <param name="result">A normalized vector.</param>
+        /// <summary>Normalizes finite vectors after scaling; zero remains zero and non-finite inputs return NaN components.</summary>
         public static void Normalize(ref TSVector value, out TSVector result)
         {
-            FP num2 = ((value.x * value.x) + (value.y * value.y)) + (value.z * value.z);
-            FP num = FP.One / FP.Sqrt(num2);
-            result.x = value.x * num;
-            result.y = value.y * num;
-            result.z = value.z * num;
+            result = value;
+            result.Normalize();
         }
         #endregion
 

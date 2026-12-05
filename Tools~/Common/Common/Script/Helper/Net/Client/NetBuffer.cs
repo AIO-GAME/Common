@@ -2,7 +2,6 @@
 
 using System;
 using System.Collections.Generic;
-using System.Diagnostics;
 using System.Linq;
 using System.Text;
 
@@ -15,6 +14,8 @@ namespace AIO
     /// </summary>
     internal class NetBuffer
     {
+        internal const int MaxCapacity = 0x7FEFFFFF;
+
         /// <summary>
         /// Initialize a new expandable buffer with zero capacity
         /// </summary>
@@ -30,6 +31,7 @@ namespace AIO
         /// </summary>
         public NetBuffer(long capacity)
         {
+            if (capacity < 0 || capacity > MaxCapacity) throw new ArgumentOutOfRangeException(nameof(capacity));
             Arrays = new byte[capacity];
             Count  = 0;
             Offset = 0;
@@ -73,7 +75,14 @@ namespace AIO
         /// <summary>
         /// Buffer indexer operator
         /// </summary>
-        public byte this[long index] => Arrays[index];
+        public byte this[long index]
+        {
+            get
+            {
+                if (index < 0 || index >= Count) throw new ArgumentOutOfRangeException(nameof(index));
+                return Arrays[index];
+            }
+        }
 
         #region Memory buffer methods
 
@@ -98,14 +107,18 @@ namespace AIO
             if (Capacity > maxRetainedBytes) Arrays = Array.Empty<byte>();
         }
 
+        private void ValidateRange(long offset, long size)
+        {
+            if (offset < 0 || offset > Count) throw new ArgumentOutOfRangeException(nameof(offset));
+            if (size < 0 || size > Count - offset) throw new ArgumentOutOfRangeException(nameof(size));
+        }
+
         /// <summary>
         /// Extract the string from buffer of the given offset and size
         /// </summary>
         public string ExtractString(long offset, long size)
         {
-            Debug.Assert(offset + size <= Count, "Invalid offset & size!");
-            if (offset + size > Count)
-                throw new ArgumentException("Invalid offset & size!", nameof(offset));
+            ValidateRange(offset, size);
 
             return Encoding.UTF8.GetString(Arrays, (int)offset, (int)size);
         }
@@ -115,22 +128,12 @@ namespace AIO
         /// </summary>
         public void Remove(int offset, int size)
         {
-            Debug.Assert(offset + size <= Count, "Invalid offset & size!");
-            if (offset + size > Count)
-                throw new ArgumentException("Invalid offset & size!", nameof(offset));
+            ValidateRange(offset, size);
 
             Array.Copy(Arrays, offset + size, Arrays, offset, Count - size - offset);
             Count -= size;
-            if (Offset >= offset + size)
-            {
-                Offset -= size;
-            }
-            else if (Offset >= offset)
-            {
-                Offset -= Offset - offset;
-                if (Offset > Count)
-                    Offset = Count;
-            }
+            if (Offset > offset)
+                Offset -= Math.Min(size, Offset - offset);
         }
 
         /// <summary>
@@ -138,16 +141,20 @@ namespace AIO
         /// </summary>
         public void Reserve(long capacity)
         {
-            Debug.Assert(capacity >= 0, "Invalid reserve capacity!");
-            if (capacity < 0)
-                throw new ArgumentException("Invalid reserve capacity!", nameof(capacity));
+            if (capacity < 0 || capacity > MaxCapacity) throw new ArgumentOutOfRangeException(nameof(capacity));
 
             if (capacity > Capacity)
             {
-                var data = new byte[Math.Max(capacity, Math.Min(0x7FEFFFFFL, 2L * Capacity))];
+                var data = new byte[Math.Max(capacity, Math.Min(MaxCapacity, 2L * Capacity))];
                 Array.Copy(Arrays, 0, data, 0, Count);
                 Arrays = data;
             }
+        }
+
+        internal bool CanAppend(int size, int limit)
+        {
+            int maximum = limit > 0 ? Math.Min(limit, MaxCapacity) : MaxCapacity;
+            return size >= 0 && size <= maximum - Count;
         }
 
         // Resize the current buffer
@@ -162,13 +169,19 @@ namespace AIO
         // Shift the current buffer offset
         public void Shift(int offset)
         {
-            Offset += offset;
+            MoveOffset((long)Offset + offset);
         }
 
         // Unshift the current buffer offset
         public void Unshift(int offset)
         {
-            Offset -= offset;
+            MoveOffset((long)Offset - offset);
+        }
+
+        private void MoveOffset(long position)
+        {
+            if (position < 0 || position > Count) throw new ArgumentOutOfRangeException(nameof(position));
+            Offset = (int)position;
         }
 
         #endregion
@@ -182,7 +195,7 @@ namespace AIO
         /// <returns>Count of append bytes</returns>
         public long Write(byte value)
         {
-            Reserve(Count + 1);
+            Reserve((long)Count + 1);
             Arrays[Count] =  value;
             Count         += 1;
             return 1;
@@ -195,10 +208,7 @@ namespace AIO
         /// <returns>Count of append bytes</returns>
         public long Write(byte[] buffer)
         {
-            Reserve(Count + buffer.Length);
-            Array.Copy(buffer, 0, Arrays, Count, buffer.Length);
-            Count += buffer.Length;
-            return buffer.Length;
+            return Write(buffer, 0, buffer.Length);
         }
 
         /// <summary>
@@ -210,7 +220,10 @@ namespace AIO
         /// <returns>Count of append bytes</returns>
         public long Write(byte[] buffer, int offset, int size)
         {
-            Reserve(Count + size);
+            if (buffer == null) throw new ArgumentNullException(nameof(buffer));
+            if ((uint)offset > (uint)buffer.Length) throw new ArgumentOutOfRangeException(nameof(offset));
+            if ((uint)size > (uint)(buffer.Length - offset)) throw new ArgumentOutOfRangeException(nameof(size));
+            Reserve((long)Count + size);
             Array.Copy(buffer, offset, Arrays, Count, size);
             Count += size;
             return size;
@@ -223,10 +236,11 @@ namespace AIO
         /// <returns>Count of append bytes</returns>
         public long Write(ICollection<byte> buffer)
         {
-            Reserve(Count + buffer.Count);
+            var size = buffer.Count;
+            Reserve((long)Count + size);
             buffer.CopyTo(Arrays, Count);
-            Count += buffer.Count;
-            return buffer.Count;
+            Count += size;
+            return size;
         }
 
         /// <summary>
@@ -236,7 +250,7 @@ namespace AIO
         /// <returns>Count of append bytes</returns>
         public long Write(NetBuffer netBuffer)
         {
-            return Write(netBuffer.Arrays);
+            return Write(netBuffer.Arrays, 0, netBuffer.Count);
         }
 
         /// <summary>
@@ -247,7 +261,7 @@ namespace AIO
         public long Write(string text)
         {
             var length = Encoding.UTF8.GetMaxByteCount(text.Length);
-            Reserve(Count + length);
+            Reserve((long)Count + length);
             var result = Encoding.UTF8.GetBytes(text, 0, text.Length, Arrays, Count);
             Count += result;
             return result;
@@ -261,7 +275,7 @@ namespace AIO
         public long Write(ICollection<char> text)
         {
             var length = Encoding.UTF8.GetMaxByteCount(text.Count);
-            Reserve(Count + length);
+            Reserve((long)Count + length);
             var result = Encoding.UTF8.GetBytes(text.ToArray(), 0, text.Count, Arrays, Count);
             Count += result;
             return result;

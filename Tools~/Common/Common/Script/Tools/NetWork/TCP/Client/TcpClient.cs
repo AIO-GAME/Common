@@ -127,19 +127,19 @@ namespace AIO.Net
         /// </summary>
         private void OnAsyncCompleted(object sender, SocketAsyncEventArgs e)
         {
-            if (IsSocketDisposed) return;
+            if (current == null || IsSocketDisposed) return;
             switch (e.LastOperation) // Determine which type of operation just completed and call the associated handler
             {
                 case SocketAsyncOperation.Connect:
-                    ProcessConnect(e);
+                    ProcessConnect((ConnectionAttempt)e);
                     break;
                 case SocketAsyncOperation.Receive:
-                    if (ProcessReceive(e))
-                        TryReceive();
+                    var receive = (ReceiveOperation)e;
+                    if (ProcessReceive(receive)) ContinueReceive(receive);
                     break;
                 case SocketAsyncOperation.Send:
                     if (ProcessSend(e))
-                        TrySend();
+                        TrySend(e);
                     break;
                 default:
                     throw new ArgumentException("The last operation completed on the socket was not a receive or send");
@@ -257,29 +257,12 @@ namespace AIO.Net
         /// <param name="disposingManagedResources"></param>
         protected virtual void Dispose(bool disposingManagedResources)
         {
-            // The idea here is that Dispose(Boolean) knows whether it is
-            // being called to do explicit cleanup (the Boolean is true)
-            // versus being called due to a garbage collection (the Boolean
-            // is false). This distinction is useful because, when being
-            // disposed explicitly, the Dispose(Boolean) method can safely
-            // execute code using reference type fields that refer to other
-            // objects knowing for sure that these other objects have not been
-            // finalized or disposed of yet. When the Boolean is false,
-            // the Dispose(Boolean) method should not execute code that
-            // refer to reference type fields because those objects may
-            // have already been finalized."
-
-            if (IsDisposed) return;
-
-            // Dispose managed resources here...
+            lock (connectionLock)
+            {
+                if (IsDisposed) return;
+                IsDisposed = true;
+            }
             if (disposingManagedResources) DisconnectAsync();
-
-            // Dispose unmanaged resources here...
-
-            // Set large fields to null here...
-
-            // Mark as disposed.
-            IsDisposed = true;
         }
 
         #endregion

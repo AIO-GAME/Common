@@ -49,14 +49,17 @@ namespace AIO
         /// <typeparam name="T"></typeparam>
         public static void MoveToTop<T>(this IList list, IEnumerable<T> items)
         {
-            var moveList = items.ToArray();                   // Decouple from upstream.
-            foreach (var item in moveList) list.Remove(item); // Remove all the existing items
-            int index = 0;                                    // Insert all items in order at the top of the list.
-            foreach (var item in moveList)
+            if (list == null) throw new ArgumentNullException(nameof(list));
+            if (items == null) throw new ArgumentNullException(nameof(items));
+            var moved = new List<object>();
+            foreach (var item in items.ToArray())
             {
-                list.Insert(index, item);
-                index += 1;
+                int index = list.IndexOf(item);
+                if (index < 0) continue;
+                moved.Add(list[index]);
+                list.RemoveAt(index);
             }
+            for (int i = 0; i < moved.Count; i++) list.Insert(i, moved[i]);
         }
 
         /// <summary>
@@ -67,9 +70,17 @@ namespace AIO
         /// <typeparam name="T"></typeparam>
         public static void MoveToBottom<T>(this IList list, IEnumerable<T> items)
         {
-            var moveList = items.ToArray();                   // Decouple from upstream.
-            foreach (var item in moveList) list.Remove(item); // Remove all the existing items
-            foreach (var item in moveList) list.Add(item);    // Insert all items in order at the top of the list.
+            if (list == null) throw new ArgumentNullException(nameof(list));
+            if (items == null) throw new ArgumentNullException(nameof(items));
+            var moved = new List<object>();
+            foreach (var item in items.ToArray())
+            {
+                int index = list.IndexOf(item);
+                if (index < 0) continue;
+                moved.Add(list[index]);
+                list.RemoveAt(index);
+            }
+            foreach (var item in moved) list.Add(item);
         }
     }
 }

@@ -25,13 +25,13 @@ namespace AIO
         /// <param name="value"> 值 </param>
         /// <param name="inherit"> 是否继承</param>
         /// <returns> 值的描述字符串 </returns>
-        public static TH GetAttribute<TH, TK>(TK value, bool inherit = false)
-        where TH : Attribute
+        public static Th GetAttribute<Th, Tk>(Tk value, bool inherit = false)
+            where Th : Attribute
         {
             if (value == null) return null;
             var fieldInfo = value.GetType().GetField(value.ToString());
             if (fieldInfo == null) return null;
-            var attributes = fieldInfo.GetCustomAttributes<TH>(inherit);
+            var attributes = fieldInfo.GetCustomAttributes<Th>(inherit);
             return attributes.Length > 0 ? attributes[0] : null;
         }
 
@@ -53,6 +53,9 @@ namespace AIO
         /// <returns>
         /// An Enum Object List
         /// </returns>
-        public static IEnumerable<T> GetEnumList() { return Enum.GetValues(typeof(T)).Cast<T>().ToList(); }
+        public static IEnumerable<T> GetEnumList()
+        {
+            return Enum.GetValues(typeof(T)).Cast<T>().ToList();
+        }
     }
 }

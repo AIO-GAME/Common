@@ -188,7 +188,6 @@ namespace AIO.Net
         /// <returns>'true' if the server was successfully stopped, 'false' if the server is already stopped</returns>
         public override bool Stop()
         {
-            Debug.Assert(IsStarted, "UDP server is not started!");
             if (!IsStarted) return false;
 
             // Reset event args

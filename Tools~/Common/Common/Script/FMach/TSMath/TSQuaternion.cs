@@ -138,9 +138,10 @@ namespace AIO.FMach
                 dot = -dot;
             }
 
+            dot = TSMath.Clamp(dot, -FP.One, FP.One);
+            if (dot > (FP)0.9995m) return LerpUnclamped(from, to, t);
             FP halfTheta = FP.Acos(dot);
-
-            return Multiply(Multiply(from, FP.Sin((1 - t) * halfTheta)) + Multiply(to, FP.Sin(t * halfTheta)), 1 / FP.Sin(halfTheta));
+            return Multiply(Multiply(from, FP.Sin((1 - t) * halfTheta)) + Multiply(to, FP.Sin(t * halfTheta)), FP.One / FP.Sin(halfTheta));
         }
 
         public static TSQuaternion RotateTowards(TSQuaternion from, TSQuaternion to, FP maxDegreesDelta) {
@@ -249,11 +250,22 @@ namespace AIO.FMach
         }
 
         public static TSQuaternion FromToRotation(TSVector fromVector, TSVector toVector) {
-            TSVector w = TSVector.Cross(fromVector, toVector);
-            TSQuaternion q = new TSQuaternion(w.x, w.y, w.z, TSVector.Dot(fromVector, toVector));
-            q.w += FP.Sqrt(fromVector.sqrMagnitude * toVector.sqrMagnitude);
+            fromVector.Normalize();
+            toVector.Normalize();
+            if (fromVector == TSVector.zero || toVector == TSVector.zero) return identity;
+            FP dot = TSMath.Clamp(TSVector.Dot(fromVector, toVector), -FP.One, FP.One);
+            if (dot < (FP)(-0.999999m)) {
+                // Pick the least parallel basis to construct a stable 180-degree axis.
+                TSVector basis = FP.Abs(fromVector.x) < FP.Abs(fromVector.y)
+                    ? (FP.Abs(fromVector.x) < FP.Abs(fromVector.z) ? TSVector.right : TSVector.forward)
+                    : (FP.Abs(fromVector.y) < FP.Abs(fromVector.z) ? TSVector.up : TSVector.forward);
+                TSVector axis = TSVector.Cross(fromVector, basis);
+                axis.Normalize();
+                return new TSQuaternion(axis.x, axis.y, axis.z, FP.Zero);
+            }
+            TSVector cross = TSVector.Cross(fromVector, toVector);
+            TSQuaternion q = new TSQuaternion(cross.x, cross.y, cross.z, FP.One + dot);
             q.Normalize();
-
             return q;
         }
 
@@ -264,6 +276,7 @@ namespace AIO.FMach
         }
 
         public static TSQuaternion LerpUnclamped(TSQuaternion a, TSQuaternion b, FP t) {
+            if (Dot(a, b) < FP.Zero) b = Multiply(b, -1);
             TSQuaternion result = TSQuaternion.Multiply(a, (1 - t)) + TSQuaternion.Multiply(b, t);
             result.Normalize();
 
@@ -376,7 +389,8 @@ namespace AIO.FMach
         public void Normalize()
         {
             FP num2 = (((this.x * this.x) + (this.y * this.y)) + (this.z * this.z)) + (this.w * this.w);
-            FP num = 1 / (FP.Sqrt(num2));
+            if (num2 == FP.Zero) { this = identity; return; }
+            FP num = FP.One / FP.Sqrt(num2);
             this.x *= num;
             this.y *= num;
             this.z *= num;

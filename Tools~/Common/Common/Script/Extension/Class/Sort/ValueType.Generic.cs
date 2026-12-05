@@ -1,4 +1,4 @@
-﻿#region
+#region
 
 using System;
 using System.Collections.Generic;
@@ -118,7 +118,7 @@ namespace AIO
         {
             if (array is null) throw new ArgumentNullException(nameof(array));
             if (array.Length <= 1) return array;
-            Array.Sort(array, 0, array.Length - 1, comparer);
+            Sort((IList<T>)array, comparer ?? System.Collections.Generic.Comparer<T>.Default, sort);
             return array;
         }
 
@@ -139,8 +139,7 @@ namespace AIO
         {
             if (array is null) throw new ArgumentNullException(nameof(array));
             if (array.Length <= 1) return array;
-            var comparer = Comparer(func);
-            Array.Sort(array, 0, array.Length - 1, comparer);
+            Sort((IList<T>)array, func, sort);
             return array;
         }
     }

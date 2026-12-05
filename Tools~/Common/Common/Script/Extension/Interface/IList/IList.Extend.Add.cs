@@ -2,6 +2,7 @@
 
 using System;
 using System.Collections.Generic;
+using System.Linq;
 
 #endregion
 
@@ -74,7 +75,7 @@ namespace AIO
         {
             if (array is null) throw new ArgumentNullException(nameof(array));
             if (arr is null) return;
-            foreach (var item in arr) array.Add(item);
+            foreach (var item in arr.ToArray()) array.Add(item);
         }
 
         /// <summary>
@@ -109,9 +110,9 @@ namespace AIO
             if (end < start) end = start;
             if (end > others.Count) end = others.Count;
 
-            if (start < others.Count - 1 && end > start)
-                for (var i = start; i < end; ++i)
-                    array.Add(others[i]);
+            var items = new T[end - start];
+            for (var i = start; i < end; i++) items[i - start] = others[i];
+            foreach (var item in items) array.Add(item);
         }
 
         /// <summary>

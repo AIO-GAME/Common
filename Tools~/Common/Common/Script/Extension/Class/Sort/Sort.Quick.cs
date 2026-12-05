@@ -69,9 +69,9 @@ namespace AIO
             var x = a[i];
             while (i < j)
             {
-                while (i < j && a[j].CompareTo(x) < 0) j--;
+                while (i < j && a[j].CompareTo(x) > 0) j--;
                 if (i < j) a[i++] = a[j];
-                while (i < j && a[i].CompareTo(x) > 0) i++;
+                while (i < j && a[i].CompareTo(x) < 0) i++;
                 if (i < j) a[j--] = a[i];
             }
 

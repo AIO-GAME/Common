@@ -19,7 +19,7 @@ namespace AIO
         /// <typeparam name="T">泛型</typeparam>
         private static IList<T> SortSelect<T>(IList<T> array, int start, int end, in IComparer<T> comparer)
         {
-            if (end - start < 2) return array;
+            if (end <= start) return array;
             for (var a = start; a < end; a++)
             {
                 var minIndex = a;
@@ -44,7 +44,7 @@ namespace AIO
         private static IList<T> SortSelect<T>(IList<T> array, int start, int end)
         where T : IComparable<T>
         {
-            if (end - start < 2) return array;
+            if (end <= start) return array;
             for (var a = start; a < end; a++)
             {
                 var minIndex = a;

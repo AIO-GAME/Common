@@ -25,37 +25,27 @@ namespace AIO
         /// <summary>
         /// 使用中的对象
         /// </summary>
-        private Dictionary<int, T> BusyPool { get; set; }
+        private readonly Dictionary<int, List<T>> busy = new Dictionary<int, List<T>>();
+        private readonly Stack<List<T>> emptyBuckets = new Stack<List<T>>();
+
+        // Remember the ID at checkout even if business fields used by GetHashCode change.
+        private readonly Dictionary<T, int> referenceIds = typeof(T).IsValueType
+            ? null : new Dictionary<T, int>(ReferenceEqualityComparer<T>.Instance);
 
         /// <summary>
         /// 空闲的对象
         /// </summary>
-        private Queue<T> FreePool { get; set; }
+        private readonly Queue<T> free = new Queue<T>();
 
         /// <summary>
         /// 容量
         /// </summary>
         public int Capacity { get; set; }
 
-        /// <summary>
-        /// 构造函数
-        /// </summary>
-        public PoolSystem()
-        {
-            FreePool = Pool.Queue<T>();
-            BusyPool = Pool.Dictionary<int, T>();
-        }
-
-        #region IDisposable Members
-
-        /// <inheritdoc />
         public void Dispose()
         {
-            BusyPool.Free();
-            FreePool.Free();
+            lock (Gate) Clear();
         }
-
-        #endregion
 
         /// <summary>
         ///  获取实体唯一ID
@@ -68,8 +58,10 @@ namespace AIO
         /// </summary>
         private void Clear()
         {
-            BusyPool.Clear();
-            FreePool.Clear();
+            emptyBuckets.Clear();
+            busy.Clear();
+            referenceIds?.Clear();
+            free.Clear();
         }
 
         /// <summary>
@@ -81,25 +73,53 @@ namespace AIO
             return Activator.CreateInstance(typeof(T), args) is T entity ? entity : throw new Exception($"CreateInstance {typeof(T).Name} failed");
         }
 
-        /// <summary>
-        ///  添加存活对象
-        /// </summary>
-        /// <param name="entity">实体</param>
-        private void AddSurviving(T entity)
+        private T Checkout(object[] args)
         {
-            var eid                                       = GetEID(entity);
-            if (!BusyPool.ContainsKey(eid)) BusyPool[eid] = entity;
+            var entity = free.Count == 0 ? CreateEntity(args) : free.Dequeue();
+            int id = GetEID(entity);
+            referenceIds?.Add(entity, id);
+            if (!busy.TryGetValue(id, out var bucket))
+            {
+                bucket = emptyBuckets.Count == 0 ? new List<T>(1) : emptyBuckets.Pop();
+                busy.Add(id, bucket);
+            }
+            bucket.Add(entity);
+            return entity;
         }
 
-        /// <summary>
-        /// 移除存活对象
-        /// </summary>
-        /// <param name="entity">实体</param>
-        private void RemoveSurviving(T entity)
+        private void Return(T entity)
         {
-            FreePool.Enqueue(entity);
-            var eid = Inst.GetEID(entity);
-            if (BusyPool.ContainsKey(eid)) BusyPool.Remove(eid);
+            if (entity is null) return;
+            int id;
+            if (referenceIds == null) id = GetEID(entity);
+            else if (!referenceIds.TryGetValue(entity, out id)) return;
+            if (!busy.TryGetValue(id, out var bucket)) return;
+            for (int i = 0; i < bucket.Count; i++)
+            {
+                bool match = referenceIds == null ? EqualityComparer<T>.Default.Equals(bucket[i], entity)
+                                                  : ReferenceEquals(bucket[i], entity);
+                if (!match) continue;
+                referenceIds?.Remove(entity);
+                free.Enqueue(bucket[i]);
+                bucket.RemoveAt(i);
+                if (bucket.Count == 0)
+                {
+                    busy.Remove(id);
+                    emptyBuckets.Push(bucket);
+                }
+                return;
+            }
+        }
+
+        private bool TryFindUnique(int id, out T entity)
+        {
+            if (busy.TryGetValue(id, out var bucket) && bucket.Count == 1)
+            {
+                entity = bucket[0];
+                return true;
+            }
+            entity = default;
+            return false;
         }
     }
 }

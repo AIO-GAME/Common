@@ -12,10 +12,10 @@
         /// </remarks>
         public static T[] MRandom<T>(this T[] array)
         {
-            for (int i = 0, index = AHelper.Random.RandInt32(0, array.Length);
-                 i < array.Length / 2;
-                 i++)
+            if (array == null) throw new System.ArgumentNullException(nameof(array));
+            for (int i = array.Length - 1; i > 0; i--)
             {
+                int index = AHelper.Random.RandInt32(0, i + 1);
                 if (index == i) continue;
                 (array[i], array[index]) = (array[index], array[i]);
             }
@@ -33,12 +33,8 @@
         /// </remarks>
         public static T[] Random<T>(this T[] array)
         {
-            var newArray = new T[array.Length];
-            for (int i = 0, index = AHelper.Random.RandInt32(0, array.Length);
-                 i < array.Length / 2;
-                 i++) newArray[i] = index == i ? array[i] : array[index];
-
-            return newArray;
+            if (array == null) throw new System.ArgumentNullException(nameof(array));
+            return MRandom((T[])array.Clone());
         }
     }
 }

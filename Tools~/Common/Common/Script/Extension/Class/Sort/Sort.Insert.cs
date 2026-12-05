@@ -22,11 +22,11 @@ namespace AIO
         private static IList<T> SortInsert<T>(IList<T> array, int start, int end)
         where T : IComparable<T>
         {
-            if (end - start < 2) return array;
+            if (end <= start) return array;
             for (int i = start + 1, j = start; i <= end; j = i++)
             {
                 var key = array[i];
-                while (j >= 0 && array[j].CompareTo(key) > 0)
+                while (j >= start && array[j].CompareTo(key) > 0)
                     array[j + 1] = array[j--];
 
                 array[j + 1] = key;
@@ -46,11 +46,11 @@ namespace AIO
         /// <returns>返回排序后的数组</returns>
         private static IList<T> SortInsert<T>(IList<T> array, int start, int end, in IComparer<T> comparer)
         {
-            if (end - start < 2) return array;
+            if (end <= start) return array;
             for (int i = start + 1, j = start; i <= end; j = i++)
             {
                 var key = array[i];
-                while (j >= 0 && comparer.Compare(array[j], key) > 0)
+                while (j >= start && comparer.Compare(array[j], key) > 0)
                     array[j + 1] = array[j--];
 
                 array[j + 1] = key;

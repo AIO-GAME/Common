@@ -27,23 +27,10 @@ namespace AIO
         /// </summary>
         public static IList<T> Remove<T>(this IList<T> array, in Predicate<T> match)
         {
+            if (array is null) throw new ArgumentNullException(nameof(array));
             if (match is null) throw new ArgumentNullException(nameof(match));
-
-            int i = 0, j = 0;
-            for (; i < array.Count; i++)
-                if (!match(array[i]))
-                {
-                    if (j != i) array[j] = array[i];
-                    j++;
-                }
-
-            var count = array.Count - j;
-            if (count > 0)
-            {
-                for (var k = j; k < array.Count; k++) array[k] = default;
-                Array.Clear((Array)array, j, count);
-            }
-
+            for (var i = array.Count - 1; i >= 0; i--)
+                if (match(array[i])) array.RemoveAt(i);
             return array;
         }
 
@@ -54,19 +41,14 @@ namespace AIO
         {
             if (array is null) throw new ArgumentNullException(nameof(array));
             if (array.Count <= 1) return array;
-            var hashSet = Pool.HashSet<T>();
+            var hashSet = new HashSet<T>();
             for (var i = 0; i < array.Count; i++)
             {
                 var num = array[i];
-                if (hashSet.Count == 0 || !hashSet.Contains(num))
-                    hashSet.Add(num);
-                else if (array is List<T> list)
-                    list.RemoveAll(x => Equals(x, num));
-                else
+                if (!hashSet.Add(num))
                     array.RemoveAt(i--);
             }
 
-            hashSet.Free();
             return array;
         }
 
@@ -116,7 +98,9 @@ namespace AIO
             if (collection is null)
                 throw new ArgumentNullException(nameof(collection), "The input collection is null.");
 
-            if (retainCount <= 0 || collection.Count <= retainCount) return collection;
+            if (retainCount < 0) throw new ArgumentOutOfRangeException(nameof(retainCount));
+            if (collection.Count <= retainCount) return collection;
+            if (retainCount == 0) { collection.Clear(); return collection; }
 
             if (removeFromStart)
             {

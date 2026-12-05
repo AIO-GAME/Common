@@ -162,41 +162,14 @@ namespace AIO.UEditor
 
         private static void OnGUI()
         {
-            var rect = new Rect(0, 5, 40, 24);
-#if UNITY_2020_1_OR_NEWER
-            rect.x = Screen.width / 2f - 110;
-#else
-            rect.x = Screen.width / 2f - 110;
-#endif
-            if (Application.isEditor)
+            var rect = new Rect(Screen.width / 2f - 110, 5, 40, 24);
+            var mode = EditorApplication.isPlaying ? ELnkToolsMode.OnlyRuntime : ELnkToolsMode.OnlyEditor;
+            foreach (var lnk in Data)
             {
-                foreach (var lnk in from lnk in LnkToolsHelper.Data
-                                    where lnk.ShowMode == ELnkShowMode.ToolbarLeft || lnk.ShowMode == ELnkShowMode.ToolbarRight
-                                    where lnk.Mode == ELnkToolsMode.OnlyEditor || lnk.Mode == ELnkToolsMode.AllMode
-                                    select lnk)
-                {
-                    if (GUI.Button(rect, lnk.Content, GEStyle.TEtoolbarbutton))
-                    {
-                        lnk.Invoke();
-                    }
-
-                    rect.x -= rect.width + 1;
-                }
-            }
-            else if (Application.isPlaying)
-            {
-                foreach (var lnk in from lnk in LnkToolsHelper.Data
-                                    where lnk.ShowMode == ELnkShowMode.ToolbarLeft || lnk.ShowMode == ELnkShowMode.ToolbarRight
-                                    where lnk.Mode == ELnkToolsMode.OnlyRuntime || lnk.Mode == ELnkToolsMode.AllMode
-                                    select lnk)
-                {
-                    if (GUI.Button(rect, lnk.Content, GEStyle.TEtoolbarbutton))
-                    {
-                        lnk.Invoke();
-                    }
-
-                    rect.x -= rect.width + 1;
-                }
+                if (lnk.ShowMode != ELnkShowMode.ToolbarLeft && lnk.ShowMode != ELnkShowMode.ToolbarRight) continue;
+                if (lnk.RuntimeMode != mode && lnk.RuntimeMode != ELnkToolsMode.AllMode) continue;
+                if (GUI.Button(rect, lnk.Content, EditorStyles.toolbarButton)) lnk.Invoke();
+                rect.x -= rect.width + 1;
             }
         }
 #endif

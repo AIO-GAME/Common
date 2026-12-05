@@ -46,7 +46,7 @@ namespace AIO
 
             var newArray = new T[oldLength + values.Length];
             Array.ConstrainedCopy(arrays, 0, newArray, 0, index);
-            Array.ConstrainedCopy(arrays, index, newArray, index + 1, oldLength - index);
+            Array.ConstrainedCopy(arrays, index, newArray, index + valueCount, oldLength - index);
             Array.ConstrainedCopy(values, 0, newArray, index, values.Length);
             return newArray;
         }

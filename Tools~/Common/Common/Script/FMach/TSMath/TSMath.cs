@@ -78,7 +78,7 @@ namespace AIO.FMach
 
         #region public static FP Max(FP val1, FP val2)
 
-        public static FP Max(FP val1, FP val2) { return (val1 > val2) ? val1 : val2; }
+        public static FP Max(FP val1, FP val2) { return FP.IsNaN(val1) || FP.IsNaN(val2) ? FP.NaN : (val1 > val2) ? val1 : val2; }
 
         #endregion
 
@@ -91,7 +91,7 @@ namespace AIO.FMach
 
         #region public static FP Min(FP val1, FP val2)
 
-        public static FP Min(FP val1, FP val2) { return (val1 < val2) ? val1 : val2; }
+        public static FP Min(FP val1, FP val2) { return FP.IsNaN(val1) || FP.IsNaN(val2) ? FP.NaN : (val1 < val2) ? val1 : val2; }
 
         #endregion
 
@@ -107,8 +107,7 @@ namespace AIO.FMach
 
         public static FP Max(FP val1, FP val2, FP val3)
         {
-            FP max12 = (val1 > val2) ? val1 : val2;
-            return (max12 > val3) ? max12 : val3;
+            return Max(Max(val1, val2), val3);
         }
 
         #endregion
@@ -125,6 +124,7 @@ namespace AIO.FMach
 
         public static FP Clamp(FP value, FP min, FP max)
         {
+            if (FP.IsNaN(value) || FP.IsNaN(min) || FP.IsNaN(max)) return FP.NaN;
             if (value < min)
             {
                 value = min;
@@ -223,7 +223,7 @@ namespace AIO.FMach
         /// <summary>
         /// Returns the smallest integral value that is greater than or equal to the specified number.
         /// </summary>
-        public static FP Ceiling(FP value) { return value; }
+        public static FP Ceiling(FP value) { return FP.Ceiling(value); }
 
         /// <summary>
         /// Rounds a value to the nearest integral value.
@@ -304,61 +304,23 @@ namespace AIO.FMach
         /// </summary>
         internal static FP Pow2(FP x)
         {
-            if (x.RawValue == 0)
-            {
-                return FP.One;
-            }
-
-            // Avoid negative arguments by exploiting that exp(-x) = 1/exp(x).
-            bool neg = x.RawValue < 0;
-            if (neg)
-            {
-                x = -x;
-            }
-
-            if (x == FP.One)
-            {
-                return neg ? FP.One / (FP)2 : (FP)2;
-            }
-
-            if (x >= FP.Log2Max)
-            {
-                return neg ? FP.One / FP.MaxValue : FP.MaxValue;
-            }
-
-            if (x <= FP.Log2Min)
-            {
-                return neg ? FP.MaxValue : FP.Zero;
-            }
-
-            /* The algorithm is based on the power series for exp(x):
-             * http://en.wikipedia.org/wiki/Exponential_function#Formal_definition
-             *
-             * From term n, we get term n+1 by multiplying with x/n.
-             * When the sum term drops to zero, we can stop summing.
-             */
-
+            if (x >= FP.Log2Max) return FP.MaxValue;
+            if (x < (FP)(-33)) return FP.Zero;
+            // x = floor(x) + fraction, with 0 <= fraction < 1.
             int integerPart = (int)Floor(x);
-            // Take fractional part of exponent
-            x = FP.FromRaw(x.RawValue & 0x00000000FFFFFFFF);
-
-            var result = FP.One;
-            var term   = FP.One;
-            int i      = 1;
+            FP fraction = FP.FromRaw(x.RawValue & 0xFFFFFFFFL);
+            FP result = FP.One;
+            FP term = FP.One;
+            int i = 1;
             while (term.RawValue != 0)
             {
-                term   =  FP.FastMul(FP.FastMul(x, term), FP.Ln2) / (FP)i;
+                term = FP.FastMul(FP.FastMul(fraction, term), FP.Ln2) / (FP)i;
                 result += term;
                 i++;
             }
-
-            result = FP.FromRaw(result.RawValue << integerPart);
-            if (neg)
-            {
-                result = FP.One / result;
-            }
-
-            return result;
+            if (integerPart >= 0) return FP.FromRaw(result.RawValue << integerPart);
+            int shift = -integerPart;
+            return FP.FromRaw((result.RawValue + (1L << (shift - 1))) >> shift);
         }
 
         /// <summary>
@@ -372,7 +334,7 @@ namespace AIO.FMach
         {
             if (x.RawValue <= 0)
             {
-                throw new ArgumentOutOfRangeException("Non-positive value passed to Ln", "x");
+                throw new ArgumentOutOfRangeException(nameof(x), "Non-positive value passed to logarithm.");
             }
 
             // This implementation is based on Clay. S. Turner's fast binary logarithm
@@ -419,17 +381,20 @@ namespace AIO.FMach
         /// <exception cref="ArgumentOutOfRangeException">
         /// The argument was non-positive
         /// </exception>
-        public static FP Ln(FP x) { return FP.FastMul(Log2(x), FP.Ln2); }
+        public static FP Ln(FP x)
+        {
+            if (FP.IsNaN(x)) return FP.NaN;
+            if (x == FP.PositiveInfinity) return FP.PositiveInfinity;
+            return FP.FastMul(Log2(x), FP.Ln2);
+        }
 
         /// <summary>
         /// Returns a specified number raised to the specified power.
         /// Provides about 5 digits of accuracy for the result.
         /// </summary>
-        /// <exception cref="DivideByZeroException">
-        /// The base was zero, with a negative exponent
-        /// </exception>
+        /// <remarks>Zero to a negative power returns PositiveInfinity.</remarks>
         /// <exception cref="ArgumentOutOfRangeException">
-        /// The base was negative, with a non-zero exponent
+        /// The base was negative and the exponent was not integral
         /// </exception>
         public static FP Pow(FP b, FP exp)
         {
@@ -443,19 +408,32 @@ namespace AIO.FMach
                 return FP.One;
             }
 
-            if (b.RawValue == 0)
+            if (FP.IsNaN(b) || FP.IsNaN(exp)) return FP.NaN;
+            if (b.RawValue == 0) return exp.RawValue < 0 ? FP.PositiveInfinity : FP.Zero;
+            if (FP.IsInfinity(exp))
             {
-                if (exp.RawValue < 0)
-                {
-                    //throw new DivideByZeroException();
-                    return FP.MaxValue;
-                }
-
-                return FP.Zero;
+                FP magnitude = FP.Abs(b);
+                if (magnitude == FP.One) return FP.One;
+                bool grows = magnitude > FP.One;
+                return grows == (exp.RawValue > 0) ? FP.PositiveInfinity : FP.Zero;
+            }
+            if (FP.IsInfinity(b))
+            {
+                if (b.RawValue < 0 && (exp.RawValue & 0xFFFFFFFFL) != 0) return FP.NaN;
+                if (exp.RawValue < 0) return FP.Zero;
+                return b.RawValue < 0 && ((exp.RawValue >> FP.FRACTIONAL_PLACES) & 1) != 0
+                    ? FP.NegativeInfinity : FP.PositiveInfinity;
             }
 
+            if (b < FP.Zero)
+            {
+                if ((exp.RawValue & 0xFFFFFFFFL) != 0)
+                    throw new ArgumentOutOfRangeException(nameof(exp), "A negative base requires an integer exponent.");
+                FP magnitude = Pow(-b, exp);
+                return ((exp.RawValue >> FP.FRACTIONAL_PLACES) & 1) != 0 ? -magnitude : magnitude;
+            }
             FP log2 = Log2(b);
-            return Pow2(exp * log2);
+            return Pow2(FP.OverflowMul(exp, log2));
         }
 
         public static FP MoveTowards(FP current, FP target, FP maxDelta)
@@ -493,7 +471,7 @@ namespace AIO.FMach
         public static FP SmoothDamp(FP current, FP target, ref FP currentVelocity, FP smoothTime)
         {
             FP deltaTime        = FP.EN2;
-            FP positiveInfinity = -FP.MaxValue;
+            FP positiveInfinity = FP.MaxValue;
             return SmoothDamp(current, target, ref currentVelocity, smoothTime, positiveInfinity, deltaTime);
         }
 
@@ -505,7 +483,7 @@ namespace AIO.FMach
             FP num3 = FP.One / (((FP.One + num2) + (((FP)0.48f * num2) * num2)) + ((((FP)0.235f * num2) * num2) * num2));
             FP num4 = current - target;
             FP num5 = target;
-            FP max  = maxSpeed * smoothTime;
+            FP max  = maxSpeed == FP.MaxValue ? FP.MaxValue : maxSpeed * smoothTime;
             num4   = Clamp(num4, -max, max);
             target = current - num4;
             FP num7 = (currentVelocity + (num * num4)) * deltaTime;
@@ -514,7 +492,7 @@ namespace AIO.FMach
             if (((num5 - current) > FP.Zero) == (num8 > num5))
             {
                 num8            = num5;
-                currentVelocity = (num8 - num5) / deltaTime;
+                currentVelocity = FP.Zero;
             }
 
             return num8;

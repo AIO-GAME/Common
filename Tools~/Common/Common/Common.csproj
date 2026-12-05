@@ -15,7 +15,8 @@
         <LangVersion>8</LangVersion>
         <RestoreProjectStyle>PackageReference</RestoreProjectStyle>
         <RestorePackagesPath Condition=" '$(NUGET_PACKAGES)' != '' ">$(NUGET_PACKAGES)</RestorePackagesPath>
-        <RestorePackagesPath Condition=" '$(NUGET_PACKAGES)' == '' ">$(USERPROFILE)\.nuget\packages</RestorePackagesPath>
+        <RestorePackagesPath Condition=" '$(RestorePackagesPath)' == '' and '$(USERPROFILE)' != '' ">$(USERPROFILE)\.nuget\packages</RestorePackagesPath>
+        <RestorePackagesPath Condition=" '$(RestorePackagesPath)' == '' ">$(HOME)/.nuget/packages</RestorePackagesPath>
         <RuntimeIdentifiers>win;linux-x64;osx-x64</RuntimeIdentifiers>
         <AppendTargetFrameworkToOutputPath>false</AppendTargetFrameworkToOutputPath>
         <PublicSign>false</PublicSign>
@@ -451,20 +452,22 @@
         <Compile Include="Plugins\YamlDotNet\YamlDotNet\ReflectionExtensions.cs"/>
         <Compile Include="Plugins\YamlDotNet\YamlDotNet\StandardRegexOptions.cs"/>
         <Compile Include="Properties\AssemblyInfo.cs"/>
-        <Compile Include="Script\Algorithms\LruCache.cs"/>
-        <Compile Include="Script\Basics\HashAlgorithm\MD4.cs"/>
-        <Compile Include="Script\Extension\Class\Action\Action.Extend.cs"/>
-        <Compile Include="Script\Extension\Class\AppDomain\Extend.AppDomain.cs"/>
-        <Compile Include="Script\Extension\Class\Assembly\Extend.Assembly.cs"/>
-        <Compile Include="Script\Extension\Class\FieldInfo\FieldInfo.Extend.IS.cs"/>
-        <Compile Include="Script\Extension\Class\IntPtr\IntPtr.Extend.cs"/>
-        <Compile Include="Script\Extension\Class\IntPtr\IntPtr.Extend.ToConver.cs"/>
-        <Compile Include="Script\Extension\Class\MethodBase\MethodBase.Extend.Get.cs"/>
-        <Compile Include="Script\Extension\Class\MethodInfo\MethodInfo.Extend.cs"/>
-        <Compile Include="Script\Extension\Class\MethodInfo\MethodInfo.Extend.IS.cs"/>
-        <Compile Include="Script\Extension\Class\ParameterInfo\ParameterInfo.Extend.cs"/>
-        <Compile Include="Script\Extension\Class\PropertyInfo\PropertyInfo.Extend.IS.cs"/>
-        <Compile Include="Script\Extension\Class\Socket\Socket.Extend.cs"/>
+        <Compile Include="Script\Algorithms\MD4.cs" />
+        <Compile Include="Script\Algorithms\StrategyCache.cs"/>
+        <Compile Include="Script\Algorithms\HashDigest.cs"/>
+        <Compile Include="Script\Algorithms\ContinuousOptimization.cs"/>
+        <Compile Include="Script\Extension\Class\Action\Action.Extend.cs" />
+        <Compile Include="Script\Extension\Class\AppDomain\Extend.AppDomain.cs" />
+        <Compile Include="Script\Extension\Class\Assembly\Extend.Assembly.cs" />
+        <Compile Include="Script\Extension\Class\FieldInfo\FieldInfo.Extend.IS.cs" />
+        <Compile Include="Script\Extension\Class\IntPtr\IntPtr.Extend.cs" />
+        <Compile Include="Script\Extension\Class\IntPtr\IntPtr.Extend.ToConver.cs" />
+        <Compile Include="Script\Extension\Class\MethodBase\MethodBase.Extend.Get.cs" />
+        <Compile Include="Script\Extension\Class\MethodInfo\MethodInfo.Extend.cs" />
+        <Compile Include="Script\Extension\Class\MethodInfo\MethodInfo.Extend.IS.cs" />
+        <Compile Include="Script\Extension\Class\ParameterInfo\ParameterInfo.Extend.cs" />
+        <Compile Include="Script\Extension\Class\PropertyInfo\PropertyInfo.Extend.IS.cs" />
+        <Compile Include="Script\Extension\Class\Socket\Socket.Extend.cs" />
         <Compile Include="Script\Extension\Class\Sort\Sort.Bubble.cs">
             <DependentUpon>Sort.cs</DependentUpon>
         </Compile>
@@ -489,7 +492,7 @@
         <Compile Include="Script\Extension\Class\Sort\Sort.Bucket.cs">
             <DependentUpon>Sort.cs</DependentUpon>
         </Compile>
-        <Compile Include="Script\Extension\Class\Sort\Sort.cs"/>
+        <Compile Include="Script\Extension\Class\Sort\Sort.cs" />
         <Compile Include="Script\Extension\Class\Sort\ValueType.cs" />
         <Compile Include="Script\Extension\Class\Sort\ValueType.Generic.cs">
             <DependentUpon>ValueType.cs</DependentUpon>
@@ -509,11 +512,11 @@
         <Compile Include="Script\Extension\Class\Sort\Sort.Radix.cs">
             <DependentUpon>Sort.cs</DependentUpon>
         </Compile>
-        <Compile Include="Script\Extension\Class\Stream\Stream.Extend.Encrypt.cs"/>
+        <Compile Include="Script\Extension\Class\Stream\Stream.Extend.Encrypt.cs" />
         <Compile Include="Script\Extension\Class\Stream\Stream.Extend.Encrypt.Generated.cs">
             <DependentUpon>Stream.Extend.Encrypt.Generated.tt</DependentUpon>
         </Compile>
-        <Compile Include="Script\Extension\Class\StringBuilder\StringBuilder.Extend.cs"/>
+        <Compile Include="Script\Extension\Class\StringBuilder\StringBuilder.Extend.cs" />
         <Compile Include="Script\Extension\Class\String\String.Extend.MD5Encryption.cs">
             <DependentUpon>String.Extend.cs</DependentUpon>
         </Compile>
@@ -526,7 +529,7 @@
         <Compile Include="Script\Extension\Class\String\String.Extend.Contains.cs">
             <DependentUpon>String.Extend.cs</DependentUpon>
         </Compile>
-        <Compile Include="Script\Extension\Class\String\String.Extend.cs"/>
+        <Compile Include="Script\Extension\Class\String\String.Extend.cs" />
         <Compile Include="Script\Extension\Class\String\String.Extend.Filter.cs">
             <DependentUpon>String.Extend.cs</DependentUpon>
         </Compile>
@@ -563,7 +566,7 @@
         <Compile Include="Script\Extension\Class\String\String.Extend.Trim.cs">
             <DependentUpon>String.Extend.cs</DependentUpon>
         </Compile>
-        <Compile Include="Script\Extension\Class\Thread\Thread.Extend.cs"/>
+        <Compile Include="Script\Extension\Class\Thread\Thread.Extend.cs" />
         <Compile Include="Script\Extension\Class\Tuple\TupleExtend.cs" />
         <Compile Include="Script\Extension\Class\Tuple\TupleExtend.Generated.cs">
           <AutoGen>True</AutoGen>
@@ -730,6 +733,7 @@
         <Compile Include="Script\Extension\Struct\Long\LongExtened.Extend.cs">
             <DependentUpon>Char.Extend.cs</DependentUpon>
         </Compile>
+        <Compile Include="Script\FMach\TSMath\FixedWide.cs" />
         <Compile Include="Script\FMach\TSMath\Fix64.cs" />
         <Compile Include="Script\FMach\TSMath\Fix64AcosLut.cs" />
         <Compile Include="Script\FMach\TSMath\Fix64SinLut.cs" />
@@ -777,17 +781,17 @@
         <Compile Include="Script\Helper\Net\FTP\U.FTP.Helper.cs" />
         <Compile Include="Script\Helper\Net\FTP\U.FTP.UploadDir.cs" />
         <Compile Include="Script\Helper\Net\FTP\U.FTP.UploadFile.cs" />
-        <Compile Include="Script\Helper\Net\HTTP\U.Http.Connect.cs" />
-        <Compile Include="Script\Helper\Net\HTTP\U.Http.Delete.cs" />
-        <Compile Include="Script\Helper\Net\HTTP\U.Http.Download.cs" />
-        <Compile Include="Script\Helper\Net\HTTP\U.Http.Downloads.cs" />
-        <Compile Include="Script\Helper\Net\HTTP\U.Http.Get.cs" />
-        <Compile Include="Script\Helper\Net\HTTP\U.Http.Head.cs" />
-        <Compile Include="Script\Helper\Net\HTTP\U.Http.Helper.cs" />
-        <Compile Include="Script\Helper\Net\HTTP\U.Http.Options.cs" />
-        <Compile Include="Script\Helper\Net\HTTP\U.Http.Post.cs" />
-        <Compile Include="Script\Helper\Net\HTTP\U.Http.Put.cs" />
-        <Compile Include="Script\Helper\Net\HTTP\U.Http.Trace.cs" />
+        <Compile Include="Script\Helper\Net\Http\U.Http.Connect.cs" />
+        <Compile Include="Script\Helper\Net\Http\U.Http.Delete.cs" />
+        <Compile Include="Script\Helper\Net\Http\U.Http.Download.cs" />
+        <Compile Include="Script\Helper\Net\Http\U.Http.Downloads.cs" />
+        <Compile Include="Script\Helper\Net\Http\U.Http.Get.cs" />
+        <Compile Include="Script\Helper\Net\Http\U.Http.Head.cs" />
+        <Compile Include="Script\Helper\Net\Http\U.Http.Helper.cs" />
+        <Compile Include="Script\Helper\Net\Http\U.Http.Options.cs" />
+        <Compile Include="Script\Helper\Net\Http\U.Http.Post.cs" />
+        <Compile Include="Script\Helper\Net\Http\U.Http.Put.cs" />
+        <Compile Include="Script\Helper\Net\Http\U.Http.Trace.cs" />
         <Compile Include="Script\Helper\Net\U.FTP.cs" />
         <Compile Include="Script\Helper\Net\U.HTTP.cs" />
         <Compile Include="Script\Helper\Net\U.Net.cs" />
@@ -943,6 +947,7 @@
         <Compile Include="Script\Tools\NetWork\TCP\Client\TcpClient.Connect.cs" />
         <Compile Include="Script\Tools\NetWork\TCP\TcpTextFrames.cs" />
         <Compile Include="Script\Tools\NetWork\TCP\Client\TcpClient.cs" />
+        <Compile Include="Script\Tools\NetWork\TCP\TcpReceiveBuffer.cs" />
         <Compile Include="Script\Tools\NetWork\TCP\Client\TcpClient.Receive.cs" />
         <Compile Include="Script\Tools\NetWork\TCP\Client\TcpClient.Send.cs" />
         <Compile Include="Script\Tools\NetWork\TCP\Client\TcpSetting.Client.cs" />
@@ -1098,8 +1103,8 @@
         <Compile Include="Script\Helper\Math\U.Random.cs" />
         <Compile Include="Script\Helper\Math\U.Status.cs" />
         <Compile Include="Script\Helper\Math\U.Time.cs" />
-        <Compile Include="Script\Helper\Net\HTTP\HttpDownload.cs" />
-        <Compile Include="Script\Helper\Net\HTTP\HttpDownloadInfo.cs" />
+        <Compile Include="Script\Helper\Net\Http\HttpDownload.cs" />
+        <Compile Include="Script\Helper\Net\Http\HttpDownloadInfo.cs" />
         <Compile Include="Script\Helper\String\StringBlock.cs" />
         <Compile Include="Script\Helper\String\U.IDNo.cs" />
         <Compile Include="Script\Helper\String\U.MaskWord.cs" />
@@ -1119,8 +1124,7 @@
             <HintPath>$(RestorePackagesPath)\newtonsoft.json\13.0.3\lib\net45\Newtonsoft.Json.dll</HintPath>
         </Reference>
         <Reference Include="System.Buffers">
-            <HintPath Condition=" '$(NUGET_PACKAGES)' != '' ">$(NUGET_PACKAGES)\system.buffers\4.3.0\lib\netstandard1.1\System.Buffers.dll</HintPath>
-            <HintPath Condition=" '$(NUGET_PACKAGES)' == '' ">$(USERPROFILE)\.nuget\packages\system.buffers\4.3.0\lib\netstandard1.1\System.Buffers.dll</HintPath>
+            <HintPath>$(RestorePackagesPath)\system.buffers\4.3.0\lib\netstandard1.1\System.Buffers.dll</HintPath>
         </Reference>
         <Reference Include="System" />
         <Reference Include="System.Core" />
@@ -1135,6 +1139,7 @@
         <Content Include="packages.config" />
     </ItemGroup>
     <ItemGroup>
+        <PackageReference Include="Microsoft.NETFramework.ReferenceAssemblies" Version="1.0.3" PrivateAssets="all" Condition="'$(OS)' != 'Windows_NT'" />
         <PackageReference Include="Newtonsoft.Json" Version="13.0.3" />
         <PackageReference Include="System.Buffers" Version="4.3.0" />
         <PackageReference Include="System.Runtime.CompilerServices.Unsafe" Version="4.5.3">

@@ -22,7 +22,8 @@ namespace AIO
                 string path,
                 string charset)
             {
-                return Encoding.GetEncoding(charset).GetString(await ReadFileAsync(path));
+                var encoding = Encoding.GetEncoding(charset);
+                return DecodeText(await ReadFileAsync(path).ConfigureAwait(false), encoding);
             }
 
             /// <summary>

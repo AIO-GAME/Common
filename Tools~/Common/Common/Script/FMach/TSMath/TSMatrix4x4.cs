@@ -280,6 +280,7 @@ namespace AIO.FMach
             return result;
         }
 
+        /// <summary>Q31.32 determinant using ordinary wrapping arithmetic; TryInverse uses wide intermediates.</summary>
         public FP determinant
         {
             get
@@ -335,176 +336,28 @@ namespace AIO.FMach
         /// </summary>
         /// <param name="matrix">The matrix to invert.</param>
         /// <param name="result">The inverted JMatrix.</param>
+        /// <summary>Attempts an exact rational inverse, rounded to Q31.32. Returns false for singular,
+        /// non-finite, or unrepresentable results; no condition-number estimate is implied.</summary>
+        public static bool TryInverse(TSMatrix4x4 matrix, out TSMatrix4x4 result)
+        {
+            bool diagonalResult = FixedWide.TryDiagonalInverse(matrix, out result, out bool handled);
+            if (handled) return diagonalResult;
+            bool smallResult = FixedWide.TrySmallInverse(matrix, out result, out handled);
+            if (handled) return smallResult;
+            FP[,] a = { {matrix.M11,matrix.M12,matrix.M13,matrix.M14}, {matrix.M21,matrix.M22,matrix.M23,matrix.M24},
+                        {matrix.M31,matrix.M32,matrix.M33,matrix.M34}, {matrix.M41,matrix.M42,matrix.M43,matrix.M44} };
+            if (!FixedWide.TryInverse(a, out FP[,] b)) { result = default(TSMatrix4x4); return false; }
+            result = new TSMatrix4x4(b[0,0],b[0,1],b[0,2],b[0,3], b[1,0],b[1,1],b[1,2],b[1,3],
+                                     b[2,0],b[2,1],b[2,2],b[2,3], b[3,0],b[3,1],b[3,2],b[3,3]);
+            return true;
+        }
+
+        /// <summary>Inverts the matrix; returns all PositiveInfinity when TryInverse fails.</summary>
         public static void Inverse(ref TSMatrix4x4 matrix, out TSMatrix4x4 result)
         {
-            //                                       -1
-            // If you have matrix M, inverse Matrix M   can compute
-            //
-            //     -1       1
-            //    M   = --------- A
-            //            det(M)
-            //
-            // A is adjugate (adjoint) of M, where,
-            //
-            //      T
-            // A = C
-            //
-            // C is Cofactor matrix of M, where,
-            //           i + j
-            // C   = (-1)      * det(M  )
-            //  ij                    ij
-            //
-            //     [ a b c d ]
-            // M = [ e f g h ]
-            //     [ i j k l ]
-            //     [ m n o p ]
-            //
-            // First Row
-            //           2 | f g h |
-            // C   = (-1)  | j k l | = + ( f ( kp - lo ) - g ( jp - ln ) + h ( jo - kn ) )
-            //  11         | n o p |
-            //
-            //           3 | e g h |
-            // C   = (-1)  | i k l | = - ( e ( kp - lo ) - g ( ip - lm ) + h ( io - km ) )
-            //  12         | m o p |
-            //
-            //           4 | e f h |
-            // C   = (-1)  | i j l | = + ( e ( jp - ln ) - f ( ip - lm ) + h ( in - jm ) )
-            //  13         | m n p |
-            //
-            //           5 | e f g |
-            // C   = (-1)  | i j k | = - ( e ( jo - kn ) - f ( io - km ) + g ( in - jm ) )
-            //  14         | m n o |
-            //
-            // Second Row
-            //           3 | b c d |
-            // C   = (-1)  | j k l | = - ( b ( kp - lo ) - c ( jp - ln ) + d ( jo - kn ) )
-            //  21         | n o p |
-            //
-            //           4 | a c d |
-            // C   = (-1)  | i k l | = + ( a ( kp - lo ) - c ( ip - lm ) + d ( io - km ) )
-            //  22         | m o p |
-            //
-            //           5 | a b d |
-            // C   = (-1)  | i j l | = - ( a ( jp - ln ) - b ( ip - lm ) + d ( in - jm ) )
-            //  23         | m n p |
-            //
-            //           6 | a b c |
-            // C   = (-1)  | i j k | = + ( a ( jo - kn ) - b ( io - km ) + c ( in - jm ) )
-            //  24         | m n o |
-            //
-            // Third Row
-            //           4 | b c d |
-            // C   = (-1)  | f g h | = + ( b ( gp - ho ) - c ( fp - hn ) + d ( fo - gn ) )
-            //  31         | n o p |
-            //
-            //           5 | a c d |
-            // C   = (-1)  | e g h | = - ( a ( gp - ho ) - c ( ep - hm ) + d ( eo - gm ) )
-            //  32         | m o p |
-            //
-            //           6 | a b d |
-            // C   = (-1)  | e f h | = + ( a ( fp - hn ) - b ( ep - hm ) + d ( en - fm ) )
-            //  33         | m n p |
-            //
-            //           7 | a b c |
-            // C   = (-1)  | e f g | = - ( a ( fo - gn ) - b ( eo - gm ) + c ( en - fm ) )
-            //  34         | m n o |
-            //
-            // Fourth Row
-            //           5 | b c d |
-            // C   = (-1)  | f g h | = - ( b ( gl - hk ) - c ( fl - hj ) + d ( fk - gj ) )
-            //  41         | j k l |
-            //
-            //           6 | a c d |
-            // C   = (-1)  | e g h | = + ( a ( gl - hk ) - c ( el - hi ) + d ( ek - gi ) )
-            //  42         | i k l |
-            //
-            //           7 | a b d |
-            // C   = (-1)  | e f h | = - ( a ( fl - hj ) - b ( el - hi ) + d ( ej - fi ) )
-            //  43         | i j l |
-            //
-            //           8 | a b c |
-            // C   = (-1)  | e f g | = + ( a ( fk - gj ) - b ( ek - gi ) + c ( ej - fi ) )
-            //  44         | i j k |
-            //
-            // Cost of operation
-            // 53 adds, 104 muls, and 1 div.
-            FP a = matrix.M11, b = matrix.M12, c = matrix.M13, d = matrix.M14;
-            FP e = matrix.M21, f = matrix.M22, g = matrix.M23, h = matrix.M24;
-            FP i = matrix.M31, j = matrix.M32, k = matrix.M33, l = matrix.M34;
-            FP m = matrix.M41, n = matrix.M42, o = matrix.M43, p = matrix.M44;
-
-            FP kp_lo = k * p - l * o;
-            FP jp_ln = j * p - l * n;
-            FP jo_kn = j * o - k * n;
-            FP ip_lm = i * p - l * m;
-            FP io_km = i * o - k * m;
-            FP in_jm = i * n - j * m;
-
-            FP a11 = (f * kp_lo - g * jp_ln + h * jo_kn);
-            FP a12 = -(e * kp_lo - g * ip_lm + h * io_km);
-            FP a13 = (e * jp_ln - f * ip_lm + h * in_jm);
-            FP a14 = -(e * jo_kn - f * io_km + g * in_jm);
-
-            FP det = a * a11 + b * a12 + c * a13 + d * a14;
-
-            if (det == FP.Zero)
-            {
-                result.M11 = FP.PositiveInfinity;
-                result.M12 = FP.PositiveInfinity;
-                result.M13 = FP.PositiveInfinity;
-                result.M14 = FP.PositiveInfinity;
-                result.M21 = FP.PositiveInfinity;
-                result.M22 = FP.PositiveInfinity;
-                result.M23 = FP.PositiveInfinity;
-                result.M24 = FP.PositiveInfinity;
-                result.M31 = FP.PositiveInfinity;
-                result.M32 = FP.PositiveInfinity;
-                result.M33 = FP.PositiveInfinity;
-                result.M34 = FP.PositiveInfinity;
-                result.M41 = FP.PositiveInfinity;
-                result.M42 = FP.PositiveInfinity;
-                result.M43 = FP.PositiveInfinity;
-                result.M44 = FP.PositiveInfinity;
-            }
-            else
-            {
-                FP invDet = FP.One / det;
-
-                result.M11 = a11 * invDet;
-                result.M21 = a12 * invDet;
-                result.M31 = a13 * invDet;
-                result.M41 = a14 * invDet;
-
-                result.M12 = -(b * kp_lo - c * jp_ln + d * jo_kn) * invDet;
-                result.M22 = (a * kp_lo - c * ip_lm + d * io_km) * invDet;
-                result.M32 = -(a * jp_ln - b * ip_lm + d * in_jm) * invDet;
-                result.M42 = (a * jo_kn - b * io_km + c * in_jm) * invDet;
-
-                FP gp_ho = g * p - h * o;
-                FP fp_hn = f * p - h * n;
-                FP fo_gn = f * o - g * n;
-                FP ep_hm = e * p - h * m;
-                FP eo_gm = e * o - g * m;
-                FP en_fm = e * n - f * m;
-
-                result.M13 = (b * gp_ho - c * fp_hn + d * fo_gn) * invDet;
-                result.M23 = -(a * gp_ho - c * ep_hm + d * eo_gm) * invDet;
-                result.M33 = (a * fp_hn - b * ep_hm + d * en_fm) * invDet;
-                result.M43 = -(a * fo_gn - b * eo_gm + c * en_fm) * invDet;
-
-                FP gl_hk = g * l - h * k;
-                FP fl_hj = f * l - h * j;
-                FP fk_gj = f * k - g * j;
-                FP el_hi = e * l - h * i;
-                FP ek_gi = e * k - g * i;
-                FP ej_fi = e * j - f * i;
-
-                result.M14 = -(b * gl_hk - c * fl_hj + d * fk_gj) * invDet;
-                result.M24 = (a * gl_hk - c * el_hi + d * ek_gi) * invDet;
-                result.M34 = -(a * fl_hj - b * el_hi + d * ej_fi) * invDet;
-                result.M44 = (a * fk_gj - b * ek_gi + c * ej_fi) * invDet;
-            }
+            if (TryInverse(matrix, out result)) return;
+            FP inf = FP.PositiveInfinity;
+            result = new TSMatrix4x4(inf,inf,inf,inf, inf,inf,inf,inf, inf,inf,inf,inf, inf,inf,inf,inf);
         }
 
         /// <summary>
@@ -761,7 +614,7 @@ namespace AIO.FMach
                    this.M31 == other.M31 &&
                    this.M32 == other.M32 &&
                    this.M33 == other.M33 &&
-                   this.M34 == other.M44 &&
+                   this.M34 == other.M34 &&
                    this.M41 == other.M41 &&
                    this.M42 == other.M42 &&
                    this.M43 == other.M43 &&

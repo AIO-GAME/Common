@@ -38,6 +38,10 @@ namespace AIO.Net
         public static bool SendAsync<C>(this C session, byte[] buffer, int offset, int size)
         where C : INetSession
         {
+            if (session is TcpSession tcp && tcp.UsesDefaultAsyncSender && buffer != null &&
+                offset >= 0 && offset <= buffer.Length && size >= 0 && size <= buffer.Length - offset)
+                return tcp.EnqueueSend(buffer, offset, size);
+
             var data = new byte[size];
             Array.Copy(buffer, offset, data, 0, size);
             return session.SendAsync(data);

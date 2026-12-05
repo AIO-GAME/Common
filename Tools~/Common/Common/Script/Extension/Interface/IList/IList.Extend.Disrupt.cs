@@ -15,12 +15,12 @@ namespace AIO
         /// <param name="array">集合</param>
         public static void Disrupt<T>(this IList<T> array)
         {
-            T tmp;
-            for (int i = 0, index; i < array.Count; i++)
+            if (array == null) throw new System.ArgumentNullException(nameof(array));
+            for (int i = array.Count - 1; i > 0; i--)
             {
-                index = AHelper.Random.RandInt32(0, array.Count);
+                int index = AHelper.Random.RandInt32(0, i + 1);
                 if (index == i) continue;
-                tmp          = array[i];
+                T tmp        = array[i];
                 array[i]     = array[index];
                 array[index] = tmp;
             }

@@ -81,7 +81,15 @@ namespace AIO
         public static void SetEnum<T>(this IList<byte> array, in T value, ref int index, in bool reverse = false)
         where T : Enum
         {
+            ValidateEnum32<T>();
             SetInt32(array, ref index, value.GetHashCode(), reverse);
+        }
+
+        private static void ValidateEnum32<T>() where T : Enum
+        {
+            var type = Enum.GetUnderlyingType(typeof(T));
+            if (type == typeof(long) || type == typeof(ulong))
+                throw new NotSupportedException("The four-byte enum format does not support 64-bit enum underlying types.");
         }
 
         #region Array

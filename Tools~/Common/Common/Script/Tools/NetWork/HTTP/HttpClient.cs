@@ -1,6 +1,8 @@
 ﻿#region
 
 using System.Net;
+using System.Net.Sockets;
+using System.Threading;
 using System.Collections.Generic;
 
 #endregion
@@ -94,6 +96,7 @@ namespace AIO.Net
         /// to queue another request in that case.</remarks>
         public long SendRequest(HttpRequest request)
         {
+            var owner = Socket;
             lock (SendLock)
             {
                 var data = request.Cache;
@@ -101,12 +104,12 @@ namespace AIO.Net
                 int start = data.Offset;
                 byte[] buffer = data.Arrays;
                 // A direct socket write cannot pass already queued HTTP bytes.
-                if (!IsConnected || length == 0 || BytesPending > 0 || BytesSending > 0) return 0;
+                if (!CanSendOn(owner) || length == 0 || BytesPending > 0 || BytesSending > 0) return 0;
                 var pending = Track(request);
                 int sent = 0;
                 try
                 {
-                    return sent = HttpFraming.SendAll(buffer, start, length, Send, Disconnect);
+                    return sent = SendAllOn(owner, buffer, start, length);
                 }
                 finally
                 {
@@ -122,7 +125,9 @@ namespace AIO.Net
         /// <returns>Size of sent data</returns>
         public long SendRequestBody(string body)
         {
-            return SendRequestBody(System.Text.Encoding.UTF8.GetBytes(body ?? string.Empty));
+            var owner = Socket;
+            var bytes = System.Text.Encoding.UTF8.GetBytes(body ?? string.Empty);
+            return SendRequestBodyOn(owner, bytes, 0, bytes.Length);
         }
 
         /// <summary>
@@ -144,13 +149,23 @@ namespace AIO.Net
         /// <returns>Size of sent data</returns>
         public long SendRequestBody(byte[] buffer, long offset, long size)
         {
+            return SendRequestBodyOn(Socket, buffer, offset, size);
+        }
+
+        private long SendRequestBodyOn(Socket owner, byte[] buffer, long offset, long size)
+        {
             HttpFraming.ValidateSlice(buffer, offset, size);
             lock (SendLock)
             {
-                if (!IsConnected || BytesPending > 0 || BytesSending > 0) return 0;
-                return HttpFraming.SendAll(buffer, (int)offset, (int)size, Send, Disconnect);
+                if (!CanSendOn(owner) || BytesPending > 0 || BytesSending > 0) return 0;
+                return SendAllOn(owner, buffer, (int)offset, (int)size);
             }
         }
+
+        private int SendAllOn(Socket owner, byte[] buffer, int offset, int size) =>
+            HttpFraming.SendAll(buffer, offset, size,
+                (data, start, count) => CanSendOn(owner) ? Send(data, start, count) : 0,
+                () => CanSendOn(owner) && Disconnect());
 
         /// <summary>
         /// Send the current HTTP request (asynchronous)
@@ -168,13 +183,15 @@ namespace AIO.Net
         /// <returns>'true' if the current HTTP request was successfully sent, 'false' if the session is not connected</returns>
         public bool SendRequestAsync(HttpRequest request)
         {
+            var owner = Socket;
             lock (SendLock)
             {
                 var data = request.Cache;
-                if (!IsConnected || data.Count == 0) return IsConnected;
+                if (!CanSendOn(owner)) return false;
+                if (data.Count == 0) return true;
                 var pending = Track(request);
                 bool accepted = false;
-                try { return accepted = SendAsync(data.Arrays, data.Offset, data.Count); }
+                try { return accepted = EnqueueOn(owner, data.Arrays, data.Offset, data.Count); }
                 finally { if (!accepted) Untrack(pending); }
             }
         }
@@ -186,7 +203,9 @@ namespace AIO.Net
         /// <returns>'true' if the HTTP request body was successfully sent, 'false' if the session is not connected</returns>
         public bool SendRequestBodyAsync(string body)
         {
-            return SendRequestBodyAsync(System.Text.Encoding.UTF8.GetBytes(body ?? string.Empty));
+            var owner = Socket;
+            var data = System.Text.Encoding.UTF8.GetBytes(body ?? string.Empty);
+            return EnqueueOn(owner, data, 0, data.Length);
         }
 
         /// <summary>
@@ -216,7 +235,8 @@ namespace AIO.Net
 
         #region Session handlers
 
-        private bool notifying;
+        private Socket responseSocket;
+        private HttpResponse notifying;
         private readonly LinkedList<bool> pendingHeads = new LinkedList<bool>();
 
         private LinkedListNode<bool> Track(HttpRequest request)
@@ -229,72 +249,81 @@ namespace AIO.Net
             lock (pendingHeads)
                 if (node.List != null) pendingHeads.Remove(node);
         }
-        private bool peerClosed;
+        private Socket closedByPeer;
 
         internal override void OnReceiveEof(bool asynchronous)
         {
-            peerClosed = true;
+            var socket = Socket;
+            closedByPeer = socket;
             try
             {
                 if (asynchronous) DisconnectAsync();
                 else Disconnect();
             }
-            finally { peerClosed = false; }
+            finally { Interlocked.CompareExchange(ref closedByPeer, null, socket); }
         }
 
         /// <inheritdoc />
         protected override void OnReceived(byte[] buffer, int offset, int size)
         {
+            var socket = Socket;
+            if (responseSocket != socket)
+            {
+                // A new connection can deliver its first response inside a previous callback.
+                if (notifying == Response || Response.Cache.Count != 0) Response = new HttpResponse();
+                responseSocket = socket;
+            }
+            var response = Response;
             int end = offset + size;
             while (offset < end)
             {
-                if (Response.IsPendingHeader())
+                if (response.IsPendingHeader())
                 {
                     bool head;
                     lock (pendingHeads) head = pendingHeads.First?.Value == true;
-                    if (!Response.ReceiveHeader(buffer, ref offset, end, head, ReceiveLimits))
+                    if (!response.ReceiveHeader(buffer, ref offset, end, head, ReceiveLimits))
                     {
-                        if (Response.IsErrorSet)
+                        if (response.IsErrorSet)
                         {
-                            Notify("Invalid HTTP response!");
-                            Disconnect();
+                            Notify(response, "Invalid HTTP response!");
+                            if (Socket == socket) Disconnect();
                         }
                         return;
                     }
-                    if (Response.Status == 101 || Response.Status >= 200)
+                    if (response.Status == 101 || response.Status >= 200)
                     {
                         lock (pendingHeads)
                             if (pendingHeads.Count > 0) pendingHeads.RemoveFirst();
                     }
-                    OnReceivedResponseHeader(Response);
-                    if (!IsConnected) return;
+                    OnReceivedResponseHeader(response);
+                    if (!IsConnected || Socket != socket) return;
                 }
-                if (!Response.ReceiveBody(buffer, ref offset, end))
+                if (!response.ReceiveBody(buffer, ref offset, end))
                 {
-                    if (Response.IsErrorSet)
+                    if (response.IsErrorSet)
                     {
-                        Notify("Invalid or oversized HTTP response body.");
-                        Disconnect();
+                        Notify(response, "Invalid or oversized HTTP response body.");
+                        if (Socket == socket) Disconnect();
                     }
                     return;
                 }
-                Notify(null);
-                if (!IsConnected) return;
+                Notify(response, null);
+                if (!IsConnected || Socket != socket) return;
             }
         }
 
-        private void Notify(string error)
+        private void Notify(HttpResponse response, string error)
         {
-            notifying = true;
+            notifying = response;
             try
             {
-                if (error == null) OnReceivedResponse(Response);
-                else OnReceivedResponseError(Response, error);
+                if (error == null) OnReceivedResponse(response);
+                else OnReceivedResponseError(response, error);
             }
             finally
             {
-                Response.Clear();
-                notifying = false;
+                response.Clear();
+                Interlocked.CompareExchange(ref notifying, null, response);
             }
         }
 
@@ -302,14 +331,15 @@ namespace AIO.Net
         protected override void OnDisconnected()
         {
             lock (pendingHeads) pendingHeads.Clear();
-            if (notifying || Response.Cache.Count == 0) return;
-            if (peerClosed && Response.FinishAtEof())
+            var response = Response;
+            if (response == notifying || responseSocket != Socket || response.Cache.Count == 0) return;
+            if (closedByPeer == Socket && response.FinishAtEof())
             {
-                Notify(null);
+                Notify(response, null);
                 return;
             }
-            Response.MarkIncomplete();
-            Notify("Incomplete HTTP response.");
+            response.MarkIncomplete();
+            Notify(response, "Incomplete HTTP response.");
         }
 
         /// <summary>

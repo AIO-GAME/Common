@@ -188,7 +188,6 @@ namespace AIO.Net
         /// <inheritdoc />
         public override bool Stop()
         {
-            Debug.Assert(IsStarted, "TCP server is not started!");
             if (!IsStarted)
                 return false;
 

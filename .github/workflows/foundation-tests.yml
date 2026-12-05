@@ -39,3 +39,20 @@ jobs:
             }
           }
 
+  file-cache-platform:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [windows-latest, ubuntu-latest, macos-latest]
+    runs-on: ${{ matrix.os }}
+    defaults:
+      run:
+        shell: pwsh
+        working-directory: Tools~
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: '9.0.x'
+      - run: dotnet build Common/Common/Common.csproj -c Release
+      - run: ./Test/Test-FileCachePlatform.ps1

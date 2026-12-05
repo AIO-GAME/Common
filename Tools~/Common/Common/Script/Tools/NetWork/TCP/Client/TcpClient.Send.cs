@@ -14,17 +14,18 @@ namespace AIO.Net
         private          NetBuffer            _sendNetBufferFlush;
         private          NetBuffer            _sendNetBufferMain;
         private          long                 SendBufferFlushOffset;
-        private          SocketAsyncEventArgs SendEventArg;
+        private          SocketAsyncEventArgs SendEventArg => current?.Send;
         private          bool                 Sending;
 
 
         /// <summary>
         /// Try to send pending data
         /// </summary>
-        private void TrySend()
+        private void TrySend(SocketAsyncEventArgs operation)
         {
             if (!IsConnected) return;
 
+            var socket = Socket;
             var empty = false;
             var process = true;
 
@@ -34,6 +35,7 @@ namespace AIO.Net
 
                 lock (SendLock)
                 {
+                    if (!IsConnected || operation != SendEventArg) return;
                     // Is previous socket send in progress?
                     if (_sendNetBufferFlush.IsEmpty)
                     {
@@ -67,10 +69,10 @@ namespace AIO.Net
                 try
                 {
                     // Async write with the write handler
-                    SendEventArg.SetBuffer(_sendNetBufferFlush.Arrays, (int)SendBufferFlushOffset,
+                    operation.SetBuffer(_sendNetBufferFlush.Arrays, (int)SendBufferFlushOffset,
                                            (int)(_sendNetBufferFlush.Count - SendBufferFlushOffset));
-                    if (!Socket.SendAsync(SendEventArg))
-                        process = ProcessSend(SendEventArg);
+                    if (!socket.SendAsync(operation))
+                        process = ProcessSend(operation);
                 }
                 catch (ObjectDisposedException) { }
             }
@@ -81,7 +83,7 @@ namespace AIO.Net
         /// </summary>
         private bool ProcessSend(SocketAsyncEventArgs e)
         {
-            if (!IsConnected) return false;
+            if (!IsConnected || e != SendEventArg) return false;
 
             var size = e.BytesTransferred;
 
@@ -105,6 +107,7 @@ namespace AIO.Net
 
                 // Call the buffer sent handler
                 OnSent(size, BytesPending + BytesSending);
+                if (!IsConnected || e != SendEventArg) return false;
             }
 
             // Try to send again if the client is valid
@@ -114,7 +117,7 @@ namespace AIO.Net
             }
 
             SendError(e.SocketError);
-            DisconnectAsync();
+            if (e == SendEventArg) DisconnectAsync();
             return false;
         }
 
@@ -136,7 +139,9 @@ namespace AIO.Net
                 return 0;
 
             // Sent data to the server
-            long sent = Socket.Send(buffer, offset, size, SocketFlags.None, out var ec);
+            var socket = Socket;
+            long sent = socket.Send(buffer, offset, size, SocketFlags.None, out var ec);
+            if (socket != Socket) return sent;
             if (sent > 0)
             {
                 // Update statistic
@@ -147,10 +152,10 @@ namespace AIO.Net
             }
 
             // Check for socket error
-            if (ec != SocketError.Success)
+            if (socket == Socket && ec != SocketError.Success)
             {
                 SendError(ec);
-                Disconnect();
+                if (socket == Socket) Disconnect();
             }
 
             return sent;
@@ -209,18 +214,27 @@ namespace AIO.Net
         /// <param name="offset">Buffer offset</param>
         /// <param name="size">Buffer size</param>
         /// <returns>'true' if the data was successfully sent, 'false' if the client is not connected</returns>
-        public bool SendAsync(byte[] buffer, int offset, int size)
-        {
-            if (!IsConnected) return false;
+        public bool SendAsync(byte[] buffer, int offset, int size) =>
+            EnqueueOn(Socket, buffer, offset, size);
 
+        private protected bool CanSendOn(Socket owner)
+        {
+            var attempt = current;
+            return owner != null && attempt != null && attempt.Owner == owner && !attempt.Closing && IsConnected;
+        }
+
+        private protected bool EnqueueOn(Socket owner, byte[] buffer, int offset, int size)
+        {
+            if (!CanSendOn(owner)) return false;
             if (buffer is null || size == 0) return true;
 
             lock (SendLock)
             {
+                if (!CanSendOn(owner)) return false;
                 if ((uint)offset > (uint)buffer.Length || (uint)size > (uint)(buffer.Length - offset))
                     throw new ArgumentOutOfRangeException();
                 // Check the send buffer limit
-                if ((long)_sendNetBufferMain.Count + size > Option.SendBufferLimit && Option.SendBufferLimit > 0)
+                if (!_sendNetBufferMain.CanAppend(size, Option.SendBufferLimit))
                 {
                     SendError(SocketError.NoBufferSpaceAvailable);
                     return false;
@@ -238,7 +252,7 @@ namespace AIO.Net
                 Sending = true;
 
                 // Try to send the main buffer
-                TrySend();
+                TrySend(SendEventArg);
             }
 
             return true;
@@ -251,9 +265,11 @@ namespace AIO.Net
         /// <returns>'true' if the text was successfully sent, 'false' if the client is not connected</returns>
         public bool SendAsync(string text)
         {
+            var owner = Socket;
             var buffer = new BufferByte();
             buffer.WriteString(text);
-            return SendAsync(buffer.ToArray());
+            var data = buffer.ToArray();
+            return EnqueueOn(owner, data, 0, data.Length);
         }
 
         /// <summary>
@@ -263,7 +279,9 @@ namespace AIO.Net
         /// <returns>'true' if the text was successfully sent, 'false' if the client is not connected</returns>
         public bool SendAsync(BufferByte buffer)
         {
-            return SendAsync(buffer.ToArray());
+            var owner = Socket;
+            var data = buffer.ToArray();
+            return EnqueueOn(owner, data, 0, data.Length);
         }
 
         #endregion

@@ -29,9 +29,9 @@ namespace AIO.UEditor
             Content_Restore.tooltip   = "Restore";
 
             Thumbnail        = EditorPrefs.GetBool("Thumbnail", false);
-            IsEnableLnkTools = EditorPrefs.GetBool(EditorPrefsTable.LnkTools_Enable, true);
+            IsEnableLnkTools = EditorPrefs.GetBool("AIO.LnkTools.Enable", true);
             if (!IsEnableLnkTools) return;
-            Height                   =  Data.Count * 22 - 2;
+            Height                   =  ToolbarExtend.Data.Count(lnk => lnk.ShowMode == ELnkShowMode.SceneView) * 22 - 2;
             SceneView.duringSceneGui += OnLnkToolsGUI;
         }
 
@@ -59,9 +59,9 @@ namespace AIO.UEditor
                     sceneView.in2DMode ? rect.y : rect.y + 10 - Height / 2,
                     30,
                     20);
-                foreach (var lnk in Data.Where(lnk => lnk.ShowMode == ELnkShowMode.SceneView))
+                foreach (var lnk in ToolbarExtend.Data.Where(lnk => lnk.ShowMode == ELnkShowMode.SceneView))
                 {
-                    switch (lnk.Mode)
+                    switch (lnk.RuntimeMode)
                     {
                         case ELnkToolsMode.OnlyRuntime:
                             GUI.enabled = EditorApplication.isPlaying;
@@ -72,7 +72,7 @@ namespace AIO.UEditor
                     }
 
                     GUI.backgroundColor = lnk.BackgroundColor;
-                    GELayout.Button(rect, lnk.Content, lnk.Invoke);
+                    if (GUI.Button(rect, lnk.Content)) lnk.Invoke();
                     rect.y += 22;
                     if (!GUI.enabled) GUI.enabled = true;
                 }

@@ -15,11 +15,11 @@ namespace AIO
     /// Probably not the best implementation of MD4, but it works.
     public class MD4 : HashAlgorithm
     {
-        private uint   _a;
-        private uint   _b;
-        private int    _bytesProcessed;
-        private uint   _c;
-        private uint   _d;
+        private uint _a;
+        private uint _b;
+        private int _bytesProcessed;
+        private uint _c;
+        private uint _d;
         private uint[] _x;
 
         /// <summary>
@@ -27,21 +27,21 @@ namespace AIO
         /// </summary>
         public MD4()
         {
-            _x              = new uint[16];
-            _a              = 0x67452301;
-            _b              = 0xefcdab89;
-            _c              = 0x98badcfe;
-            _d              = 0x10325476;
+            _x = new uint[16];
+            _a = 0x67452301;
+            _b = 0xefcdab89;
+            _c = 0x98badcfe;
+            _d = 0x10325476;
             _bytesProcessed = 0;
         }
 
         /// <inheritdoc />
         public override void Initialize()
         {
-            _a              = 0x67452301;
-            _b              = 0xefcdab89;
-            _c              = 0x98badcfe;
-            _d              = 0x10325476;
+            _a = 0x67452301;
+            _b = 0xefcdab89;
+            _c = 0x98badcfe;
+            _d = 0x10325476;
             _bytesProcessed = 0;
         }
 
@@ -99,7 +99,8 @@ namespace AIO
 
         private IEnumerable<byte> Padding()
         {
-            return Repeat(128, 1).Concat(Repeat(0, ((_bytesProcessed + 8) & 0x7fffffc0) + 55 - _bytesProcessed)).Concat(Bytes((uint)_bytesProcessed << 3)).Concat(Repeat(0, 4));
+            return Repeat(128, 1).Concat(Repeat(0, ((_bytesProcessed + 8) & 0x7fffffc0) + 55 - _bytesProcessed))
+                .Concat(Bytes((uint)_bytesProcessed << 3)).Concat(Repeat(0, 4));
         }
 
         private void Process16WordBlock()

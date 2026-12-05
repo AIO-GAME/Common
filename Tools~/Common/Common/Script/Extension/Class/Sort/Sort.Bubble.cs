@@ -21,7 +21,7 @@ namespace AIO
         where T : IComparable<T>
         {
             if (array.Count < 2) return array;
-            for (var i = start; i < end; i++)
+            for (var i = 0; i < end - start; i++)
             for (var a = start; a < end - i; a++)
             {
                 var b = a + 1;
@@ -44,7 +44,7 @@ namespace AIO
         private static IList<T> SortBubble<T>(IList<T> array, in int start, in int end, in IComparer<T> comparer)
         {
             if (array.Count < 2) return array;
-            for (var i = start; i < end; i++)
+            for (var i = 0; i < end - start; i++)
             for (var a = start; a < end - i; a++)
             {
                 var b = a + 1;

@@ -9,29 +9,29 @@ namespace AIO.UEditor
         /// <summary>
         /// 工具名称
         /// </summary>
-        public string Tooltip { get; set; }
+        string Tooltip { get; set; }
 
         /// <summary>
         /// 工具使用的内置图标 Unity内置图标
         /// </summary>
-        public string IconBuiltin { get; set; }
+        string IconBuiltin { get; set; }
 
         /// <summary>
         /// 相对路径图标 使用 <see cref="UnityEditor.AssetDatabase.LoadAssetAtPath"/> 加载
         /// </summary>
         /// Assets/..
         /// Packages/..
-        public string IconRelative { get; set; }
+        string IconRelative { get; set; }
 
         /// <summary>
         /// 资源路径图标 使用 Resources.Load 加载
         /// </summary>
-        public string IconResource { get; set; }
+        string IconResource { get; set; }
 
         /// <summary>
         /// 工具使用的自定义标题
         /// </summary>
-        public string Text { get; set; }
+        string Text { get; set; }
     }
 
     public static class GUIContentInfoExtend

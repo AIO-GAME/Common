@@ -80,7 +80,7 @@ namespace AIO
             #region Rand Array
 
             /// <summary>
-            ///
+            /// Draws with replacement. Zero draws or an empty source returns an empty array.
             /// </summary>
             /// <param name="count"></param>
             /// <param name="array"></param>
@@ -88,19 +88,15 @@ namespace AIO
             /// <returns></returns>
             public static T[] RandArray<T>(int count, in ICollection<T> array)
             {
-                var arr = new T[count];
-                while (count >= 0)
-                    foreach (var item in array.Where(item => random.Next(0, 2) == 0))
-                    {
-                        arr[--count] = item;
-                        if (count == 0) return arr;
-                    }
-
-                return arr;
+                if (array == null) throw new ArgumentNullException(nameof(array));
+                if (count < 0) throw new ArgumentOutOfRangeException(nameof(count));
+                if (count == 0 || array.Count == 0) return Array.Empty<T>();
+                var indexed = array as IList<T> ?? array.ToArray();
+                return RandArray(count, indexed, 0, indexed.Count);
             }
 
             /// <summary>
-            ///
+            /// Draws with replacement. Zero draws or an empty source returns an empty array.
             /// </summary>
             /// <param name="count"></param>
             /// <param name="array"></param>
@@ -108,9 +104,8 @@ namespace AIO
             /// <returns></returns>
             public static T[] RandArray<T>(in int count, in IList<T> array)
             {
-                var arr                                     = new T[count];
-                for (var i = 0; i < arr.Length; i++) arr[i] = array[random.Next(0, array.Count)];
-                return arr;
+                if (array == null) throw new ArgumentNullException(nameof(array));
+                return RandArray(count, array, 0, array.Count);
             }
 
             /// <param name="array"></param>
@@ -119,15 +114,18 @@ namespace AIO
             /// <param name="count"></param>
             public static T[] RandArray<T>(int count, IList<T> array, in int lower, int upper)
             {
-                if (upper > array.Count) upper = array.Count;
-                if (lower >= upper) throw new ArgumentException("lower value should less upper value");
-                var arr                                     = new T[count];
-                for (var i = 0; i < arr.Length; i++) arr[i] = array[random.Next(lower, upper)];
-                return arr;
+                if (array == null) throw new ArgumentNullException(nameof(array));
+                if (count < 0) throw new ArgumentOutOfRangeException(nameof(count));
+                if (count == 0 || array.Count == 0) return Array.Empty<T>();
+                upper = System.Math.Min(upper, array.Count);
+                if (lower < 0 || lower >= upper) throw new ArgumentOutOfRangeException(nameof(lower));
+                var result = new T[count];
+                for (int i = 0; i < count; i++) result[i] = array[random.Next(lower, upper)];
+                return result;
             }
 
             /// <summary>
-            ///
+            /// Samples distinct keys up to the size of the dictionary. An oversized request returns a copy.
             /// </summary>
             /// <param name="count"></param>
             /// <param name="array"></param>
@@ -137,16 +135,19 @@ namespace AIO
             public static Dictionary<T1, T2> RandArray<T1, T2>(in int count, in IDictionary<T1, T2> array)
             {
                 if (array == null) return null;
-                var arr = new Dictionary<T1, T2>(array);
-                if (arr.Count == 0 || count >= arr.Count) return arr;
-                while (count < arr.Count)
-                    foreach (var item in array.Where(item => random.Next(0, 2) == 0 && arr.ContainsKey(item.Key)))
-                    {
-                        arr.Remove(item.Key);
-                        if (count >= arr.Count) return arr;
-                    }
-
-                return arr;
+                if (count < 0) throw new ArgumentOutOfRangeException(nameof(count));
+                var comparer = (array as Dictionary<T1, T2>)?.Comparer;
+                if (count == 0) return new Dictionary<T1, T2>(comparer);
+                var result = new Dictionary<T1, T2>(array, comparer);
+                if (count >= result.Count) return result;
+                var keys = result.Keys.ToArray();
+                for (int remaining = keys.Length; remaining > count; remaining--)
+                {
+                    int selected = random.Next(remaining);
+                    result.Remove(keys[selected]);
+                    keys[selected] = keys[remaining - 1];
+                }
+                return result;
             }
 
             #endregion
@@ -159,7 +160,7 @@ namespace AIO
             /// <param name="array"></param>
             /// <typeparam name="T"></typeparam>
             /// <returns></returns>
-            public static T RandArrayValue<T>(in IList<T> array) { return array[RandInt32(0, array.Count)]; }
+            public static T RandArrayValue<T>(in IList<T> array) { return RandArrayValue(array, 0, array.Count); }
 
             /// <summary>
             ///
@@ -170,11 +171,7 @@ namespace AIO
             /// <exception cref="SystemException"></exception>
             public static T RandArrayValue<T>(in ICollection<T> array)
             {
-                var value = random.Next(0, array.Count);
-                foreach (var item in array)
-                    if (--value == 0)
-                        return item;
-                throw new SystemException(); //此语句不会执行 因为不会等于0的情况还未返回
+                return RandArrayValue(array, 0, array.Count);
             }
 
             /// <summary>
@@ -187,28 +184,20 @@ namespace AIO
             /// <exception cref="SystemException"> 如果字典为空或没有可用的键值对，则抛出此异常</exception>
             public static KeyValuePair<T1, T2> RandArrayValue<T1, T2>(in IDictionary<T1, T2> array)
             {
-                var value = random.Next(0, array.Count);
-                foreach (var item in array.Where(item => --value == 0))
-                    return item;
-                return array.FirstOrDefault(); // 如果没有找到，返回第一个键值对
+                return array.Count == 0 ? default : RandArrayValue(array, 0, array.Count);
             }
 
             /// <param name="array"></param>
             /// <param name="lower">下限-包含</param>
             /// <param name="upper">上限-不包含</param>
-            public static T RandArrayValue<T>(in IList<T> array, in int lower, in int upper) { return array[random.Next(lower, array.Count < upper ? array.Count : upper)]; }
+            public static T RandArrayValue<T>(in IList<T> array, in int lower, in int upper) { return array[SampleIndex(array.Count, lower, upper)]; }
 
             /// <param name="array"></param>
             /// <param name="lower">下限-包含</param>
             /// <param name="upper">上限-不包含</param>
             public static T RandArrayValue<T>(in ICollection<T> array, in int lower, int upper)
             {
-                if (upper > array.Count) upper = array.Count;
-                if (lower >= upper) throw new ArgumentException("lower value should less upper value");
-                var value = random.Next(lower, upper);
-                foreach (var item in array.Where(item => --value == 0))
-                    return item;
-                throw new SystemException(); //此语句不会执行 因为不会等于0的情况还未返回
+                return array.ElementAt(SampleIndex(array.Count, lower, upper));
             }
 
             /// <param name="array"></param>
@@ -218,12 +207,14 @@ namespace AIO
                                                                       in int                 lower,
                                                                       int                    upper)
             {
-                if (upper > array.Count) upper = array.Count;
-                if (lower >= upper) throw new ArgumentException("lower value should less upper value");
-                var value = random.Next(lower, upper);
-                foreach (var item in array.Where(item => --value == 0))
-                    return item;
-                throw new SystemException(); //此语句不会执行 因为不会等于0的情况还未返回
+                return array.ElementAt(SampleIndex(array.Count, lower, upper));
+            }
+
+            private static int SampleIndex(int count, int lower, int upper)
+            {
+                upper = System.Math.Min(upper, count);
+                if (lower < 0 || lower >= upper) throw new ArgumentOutOfRangeException(nameof(lower));
+                return random.Next(lower, upper);
             }
 
             /// <summary>

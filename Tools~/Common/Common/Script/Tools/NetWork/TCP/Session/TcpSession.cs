@@ -19,11 +19,15 @@ namespace AIO.Net
         /// <param name="server">TCP server</param>
         public TcpSession(TcpServer server)
         {
+            // Preserve derived sessions that explicitly implement the sending interface.
+            UsesDefaultAsyncSender = new Func<byte[], bool>(((INetSession)this).SendAsync) == SendAsync;
             Id                      = Guid.NewGuid();
             Server                  = server;
             OptionReceiveBufferSize = server.Option.ReceiveBufferSize;
             OptionSendBufferSize    = server.Option.SendBufferSize;
         }
+
+        internal bool UsesDefaultAsyncSender { get; }
 
         /// <summary>
         /// Server
@@ -56,7 +60,7 @@ namespace AIO.Net
         public long BytesReceived { get; private set; }
 
         /// <summary>
-        /// Option: receive buffer limit
+        /// Maximum asynchronous TCP read buffer size. A positive limit is reused for subsequent reads when full.
         /// </summary>
         public int OptionReceiveBufferLimit { get; set; } = 0;
 
@@ -174,7 +178,6 @@ namespace AIO.Net
             IsSocketDisposed = false;
 
             // Setup buffers
-            _receiveNetBuffer   = new NetBuffer();
             _sendNetBufferMain  = new NetBuffer();
             _sendNetBufferFlush = new NetBuffer();
 
@@ -198,7 +201,7 @@ namespace AIO.Net
                 Socket.SetSocketOption(SocketOptionLevel.Tcp, SocketOptionName.NoDelay, true);
 
             // Prepare receive & send buffers
-            _receiveNetBuffer.Reserve(OptionReceiveBufferSize);
+            _receiveBuffer = TcpReceiveBuffer.Create(OptionReceiveBufferSize, OptionReceiveBufferLimit);
             _sendNetBufferMain.Reserve(OptionSendBufferSize);
             _sendNetBufferFlush.Reserve(OptionSendBufferSize);
 

@@ -67,21 +67,25 @@ namespace AIO.Net
         /// <returns>'true' if the data was successfully sent, 'false' if the session is not connected</returns>
         public bool SendAsync(byte[] buffer)
         {
-            if (!IsConnected) return false;
+            return EnqueueSend(buffer, 0, buffer?.Length ?? 0);
+        }
 
-            if (buffer is null || buffer.Length == 0) return true;
+        internal bool EnqueueSend(byte[] buffer, int offset, int size)
+        {
+            if (!IsConnected) return false;
+            if (size == 0) return true;
 
             lock (SendLock)
             {
                 // Check the send buffer limit
-                if (_sendNetBufferMain.Count + buffer.Length > OptionSendBufferLimit && OptionSendBufferLimit > 0)
+                if (!_sendNetBufferMain.CanAppend(size, OptionSendBufferLimit))
                 {
                     SendError(SocketError.NoBufferSpaceAvailable);
                     return false;
                 }
 
                 // Fill the main send buffer
-                _sendNetBufferMain.Write(buffer);
+                _sendNetBufferMain.Write(buffer, offset, size);
 
                 // Update statistic
                 BytesPending = _sendNetBufferMain.Count;

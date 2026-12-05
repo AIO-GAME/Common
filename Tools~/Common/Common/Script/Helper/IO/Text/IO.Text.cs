@@ -21,7 +21,16 @@ namespace AIO
                 in string path,
                 Encoding  charset = null)
             {
-                return (charset ?? Encoding.UTF8).GetString(ReadFile(path));
+                return DecodeText(ReadFile(path), charset ?? Encoding.UTF8);
+            }
+
+            private static string DecodeText(byte[] bytes, Encoding encoding)
+            {
+                // An explicit non-UTF-8 encoding owns all input bytes.
+                bool hasUtf8Bom = encoding.CodePage == Encoding.UTF8.CodePage && bytes.Length >= 3 &&
+                                 bytes[0] == 0xef && bytes[1] == 0xbb && bytes[2] == 0xbf;
+                int offset = hasUtf8Bom ? 3 : 0;
+                return encoding.GetString(bytes, offset, bytes.Length - offset);
             }
 
             /// <summary>

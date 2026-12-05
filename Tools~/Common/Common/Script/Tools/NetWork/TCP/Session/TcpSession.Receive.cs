@@ -10,7 +10,7 @@ namespace AIO.Net
 {
     public partial class TcpSession
     {
-        private NetBuffer _receiveNetBuffer;
+        private byte[] _receiveBuffer;
 
         private SocketAsyncEventArgs ReceiveEventArg;
         private bool                 Receiving;
@@ -74,7 +74,7 @@ namespace AIO.Net
                 {
                     // Async receive with the receive handler
                     Receiving = true;
-                    ReceiveEventArg.SetBuffer(_receiveNetBuffer.Arrays, 0, _receiveNetBuffer.Capacity);
+                    ReceiveEventArg.SetBuffer(_receiveBuffer, 0, _receiveBuffer.Length);
                     if (Socket.ReceiveAsync(ReceiveEventArg)) continue;
                     process = ProcessReceive(ReceiveEventArg);
                 }
@@ -102,19 +102,7 @@ namespace AIO.Net
                 OnReceived(e.Buffer, e.Offset, size);
                 if (!IsConnected) return false;
 
-                // If the receive buffer is full increase its size
-                if (_receiveNetBuffer.Capacity == size)
-                {
-                    // Check the receive buffer limit
-                    if (2 * size > OptionReceiveBufferLimit && OptionReceiveBufferLimit > 0)
-                    {
-                        SendError(SocketError.NoBufferSpaceAvailable);
-                        Disconnect();
-                        return false;
-                    }
-
-                    _receiveNetBuffer.Reserve(2 * size);
-                }
+                _receiveBuffer = TcpReceiveBuffer.AfterRead(_receiveBuffer, size, OptionReceiveBufferLimit);
             }
 
             Receiving = false;

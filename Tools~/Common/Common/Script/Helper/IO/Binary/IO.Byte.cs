@@ -29,10 +29,15 @@ namespace AIO
                 in bool   concat = false)
             {
                 path = path.Replace('\\', Path.AltDirectorySeparatorChar);
-                if (!coded) return Write(path, bytes, 0, bytes.Length, concat);
-                for (var i = 0; i < bytes.Length; i++)
-                    bytes[i] = EncodingBitByte(bytes[i]);
-                return Write(path, bytes, 0, bytes.Length, concat);
+                var data = coded ? EncodeBytes(bytes) : bytes;
+                return Write(path, data, 0, data.Length, concat);
+            }
+
+            private static byte[] EncodeBytes(byte[] bytes)
+            {
+                var result = new byte[bytes.Length];
+                for (int i = 0; i < bytes.Length; i++) result[i] = EncodingBitByte(bytes[i]);
+                return result;
             }
 
             /// <summary>
@@ -52,30 +57,77 @@ namespace AIO
                 in bool   concat,
                 in int    bufferSize = 4096)
             {
-                var        mode = concat ? FileMode.Append : FileMode.Create;
-                FileStream fs   = null;
                 try
                 {
-                    path = path.Replace('\\', Path.AltDirectorySeparatorChar);
-                    var dir = Path.GetDirectoryName(path);
-                    if (!string.IsNullOrEmpty(dir) && !ExistsDir(dir)) Directory.CreateDirectory(dir);
-
-                    fs = new FileStream(path, mode, FileAccess.Write, FileShare.ReadWrite | FileShare.Inheritable, bufferSize, false);
-                    fs.Write(bytes, offset, length);
-                    fs.Flush(true);
+                    ValidateWriteSlice(bytes, offset, length);
+                    using (var output = new FileWrite(path, concat, bufferSize, false))
+                    {
+                        output.Stream.Write(bytes, offset, length);
+                        output.Commit();
+                    }
+                    return true;
                 }
                 catch (Exception e)
                 {
                     throw new IOException($"Error writing to file '{path}': {e.Message}", e);
                 }
-                finally
+            }
+
+            private static void ValidateWriteSlice(byte[] bytes, int offset, int length)
+            {
+                if (bytes == null) throw new ArgumentNullException(nameof(bytes));
+                if ((uint)offset > (uint)bytes.Length) throw new ArgumentOutOfRangeException(nameof(offset));
+                if ((uint)length > (uint)(bytes.Length - offset)) throw new ArgumentOutOfRangeException(nameof(length));
+            }
+
+            private sealed class FileWrite : IDisposable
+            {
+                private readonly string destination;
+                private string temporary;
+                internal FileStream Stream { get; }
+
+                internal FileWrite(string path, bool append, int bufferSize, bool asynchronous)
                 {
-                    fs?.Close();
-                    fs?.Dispose();
-                    File.SetLastWriteTimeUtc(path, DateTime.Now);
+                    if (bufferSize <= 0) throw new ArgumentOutOfRangeException(nameof(bufferSize));
+                    destination = Path.GetFullPath(path.Replace('\\', Path.DirectorySeparatorChar));
+                    var directory = Path.GetDirectoryName(destination);
+                    Directory.CreateDirectory(directory);
+                    if (append)
+                    {
+                        Stream = new FileStream(destination, FileMode.Append, FileAccess.Write, FileShare.Read, bufferSize, asynchronous);
+                        return;
+                    }
+
+                    var staged = Path.Combine(directory, ".aio-" + System.Guid.NewGuid().ToString("N") + ".tmp");
+                    Stream = new FileStream(staged, FileMode.CreateNew, FileAccess.Write, FileShare.None, bufferSize, asynchronous);
+                    temporary = staged;
                 }
 
-                return true;
+                internal void Commit()
+                {
+                    Stream.Flush(true);
+                    Stream.Dispose();
+                    if (temporary == null) return;
+
+                    if (!File.Exists(destination))
+                    {
+                        try
+                        {
+                            File.Move(temporary, destination);
+                            temporary = null;
+                            return;
+                        }
+                        catch (IOException) when (File.Exists(destination)) { }
+                    }
+                    File.Replace(temporary, destination, null);
+                    temporary = null;
+                }
+
+                public void Dispose()
+                {
+                    try { Stream.Dispose(); }
+                    finally { if (temporary != null) File.Delete(temporary); }
+                }
             }
 
             /// <summary>
@@ -87,7 +139,7 @@ namespace AIO
             {
                 path = path.Replace('\\', Path.AltDirectorySeparatorChar);
                 if (!ExistsFile(path)) return Stream.Null;
-                return new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Inheritable, bufferSize, false);
+                return new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete | FileShare.Inheritable, bufferSize, false);
             }
 
             /// <summary>
@@ -101,42 +153,31 @@ namespace AIO
             {
                 path = path.Replace('\\', Path.AltDirectorySeparatorChar);
                 if (!ExistsFile(path)) return Array.Empty<byte>();
-                FileStream fs     = null;
-                byte[]     buffer = null;
                 try
                 {
-                    fs = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Inheritable, bufferSize, false);
-                    var length = (int)fs.Length;
-                    buffer = new byte[length];
-                    var offset = 0;
-                    while (offset < length)
+                    using (var stream = new FileStream(path, FileMode.Open, FileAccess.Read,
+                               FileShare.ReadWrite | FileShare.Delete | FileShare.Inheritable, bufferSize, false))
                     {
-                        var count = System.Math.Min(bufferSize, length - offset);
-                        var n     = fs.ReadAsync(buffer, offset, count).GetAwaiter().GetResult();
-                        if (n == 0) break; // 到达文件末尾
-                        offset += n;
-                    }
-
-                    if (length >= 3 && buffer[0] == 0xef && buffer[1] == 0xbb && buffer[2] == 0xbf)
-                    {
-                        var copyLength = buffer.Length - 3;
-                        var dataNew    = new byte[copyLength];
-                        System.Buffer.BlockCopy(buffer, 3, dataNew, 0, copyLength);
-                        buffer = dataNew;
+                        var bytes = new byte[checked((int)stream.Length)];
+                        int offset = 0;
+                        while (offset < bytes.Length)
+                        {
+                            int count = System.Math.Min(bufferSize, bytes.Length - offset);
+                            int read = stream.Read(bytes, offset, count);
+                            if (read == 0)
+                            {
+                                Array.Resize(ref bytes, offset);
+                                break;
+                            }
+                            offset += read;
+                        }
+                        return bytes;
                     }
                 }
                 catch (Exception ioEx)
                 {
                     throw new IOException($"Error reading file '{path}': {ioEx.Message}", ioEx);
                 }
-                finally
-                {
-                    fs?.Close();
-                    fs?.Dispose();
-                    File.SetLastWriteTimeUtc(path, DateTime.Now);
-                }
-
-                return buffer;
             }
         }
 

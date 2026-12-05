@@ -2,6 +2,7 @@
 
 using System;
 using System.Net.Sockets;
+using System.Threading;
 
 #endregion
 
@@ -9,20 +10,15 @@ namespace AIO.Net
 {
     public partial class TcpClient
     {
-        /// <summary>
-        /// Receive buffer
-        /// </summary>
-        private NetBuffer _receiveNetBuffer;
+        private sealed class ReceiveOperation : SocketAsyncEventArgs
+        {
+            internal readonly Socket Owner;
+            internal int Started;
 
-        /// <summary>
-        /// Receive event args
-        /// </summary>
-        private SocketAsyncEventArgs ReceiveEventArg;
+            internal ReceiveOperation(Socket owner) { Owner = owner; }
+        }
 
-        /// <summary>
-        /// Receiving flag
-        /// </summary>
-        private bool Receiving;
+        private ReceiveOperation ReceiveEventArg => current?.Receive;
 
         internal virtual void OnReceiveEof(bool asynchronous)
         {
@@ -55,7 +51,9 @@ namespace AIO.Net
                 return 0;
 
             // Receive data from the server
-            var received = Socket.Receive(buffer, offset, size, SocketFlags.None, out var ec);
+            var socket = Socket;
+            var received = socket.Receive(buffer, offset, size, SocketFlags.None, out var ec);
+            if (socket != Socket) return received;
             if (received > 0)
             {
                 // Update statistic
@@ -64,10 +62,11 @@ namespace AIO.Net
             }
 
             // Check for socket error
+            if (socket != Socket) return received;
             if (ec != SocketError.Success)
             {
                 SendError(ec);
-                Disconnect();
+                if (socket == Socket) Disconnect();
             }
 
             else if (received == 0)
@@ -82,39 +81,36 @@ namespace AIO.Net
         public virtual void ReceiveAsync()
         {
             // Try to receive data from the server
-            TryReceive();
+            StartReceive(ReceiveEventArg);
         }
 
         /// <summary>
         /// Try to receive new data
         /// </summary>
-        private void TryReceive()
+        private void StartReceive(ReceiveOperation operation)
         {
-            if (Receiving) return;
-            if (!IsConnected) return;
+            if (!IsConnected || operation == null || Interlocked.Exchange(ref operation.Started, 1) != 0) return;
+            ContinueReceive(operation);
+        }
 
-            var process = true;
-            while (process)
+        private void ContinueReceive(ReceiveOperation operation)
+        {
+            try
             {
-                process = false;
-
-                try // Async receive with the receive handler
+                while (IsConnected && operation == ReceiveEventArg)
                 {
-                    Receiving = true;
-                    ReceiveEventArg.SetBuffer(_receiveNetBuffer.Arrays, 0, _receiveNetBuffer.Capacity);
-                    if (Socket.ReceiveAsync(ReceiveEventArg)) continue;
-                    process = ProcessReceive(ReceiveEventArg);
+                    if (operation.Owner.ReceiveAsync(operation) || !ProcessReceive(operation)) return;
                 }
-                catch (ObjectDisposedException) { }
             }
+            catch (ObjectDisposedException) { }
         }
 
         /// <summary>
         /// This method is invoked when an asynchronous receive operation completes
         /// </summary>
-        private bool ProcessReceive(SocketAsyncEventArgs e)
+        private bool ProcessReceive(ReceiveOperation e)
         {
-            if (!IsConnected) return false;
+            if (!IsConnected || e != ReceiveEventArg) return false;
 
             var size = e.BytesTransferred;
             if (size > 0) // Received some data from the server
@@ -124,23 +120,10 @@ namespace AIO.Net
 
                 // Call the buffer received handler
                 OnReceived(e.Buffer, e.Offset, size);
-                if (!IsConnected) return false;
-                // If the receive buffer is full increase its size
-                if (_receiveNetBuffer.Capacity == size)
-                {
-                    // Check the receive buffer limit
-                    if (2 * size > Option.ReceiveBufferLimit && Option.ReceiveBufferLimit > 0)
-                    {
-                        SendError(SocketError.NoBufferSpaceAvailable);
-                        DisconnectAsync();
-                        return false;
-                    }
-
-                    _receiveNetBuffer.Reserve(2 * size);
-                }
+                if (!IsConnected || e != ReceiveEventArg) return false;
+                var next = TcpReceiveBuffer.AfterRead(e.Buffer, size, Option.ReceiveBufferLimit);
+                if (next != e.Buffer) e.SetBuffer(next, 0, next.Length);
             }
-
-            Receiving = false;
 
             // Try to receive again if the client is valid
             if (e.SocketError == SocketError.Success)
@@ -152,7 +135,7 @@ namespace AIO.Net
             else
             {
                 SendError(e.SocketError);
-                DisconnectAsync();
+                if (e == ReceiveEventArg) DisconnectAsync();
             }
 
             return false;

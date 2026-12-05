@@ -17,6 +17,9 @@ namespace ALL.Test
         {
             internal readonly ConcurrentQueue<string> Requests = new ConcurrentQueue<string>();
             internal readonly ConcurrentQueue<bool> Errors = new ConcurrentQueue<bool>();
+            internal int ReceiveLimit;
+            internal int FirstReadCapacity;
+            internal int LastReadCapacity;
             internal int MaxWrite = int.MaxValue;
             internal volatile HttpSession LastConnectedSession;
             internal Server() : base(IPAddress.Loopback, 0) { }
@@ -25,7 +28,18 @@ namespace ALL.Test
             private sealed class Session : HttpSession
             {
                 private readonly Server server;
-                internal Session(Server server) : base(server) { this.server = server; }
+                internal Session(Server server) : base(server)
+                {
+                    this.server = server;
+                    OptionReceiveBufferLimit = server.ReceiveLimit;
+                }
+
+                protected override void OnReceived(byte[] buffer, int offset, int size)
+                {
+                    Interlocked.CompareExchange(ref server.FirstReadCapacity, buffer.Length, 0);
+                    Volatile.Write(ref server.LastReadCapacity, buffer.Length);
+                    base.OnReceived(buffer, offset, size);
+                }
 
                 protected override void OnConnected()
                 {
@@ -71,6 +85,124 @@ namespace ALL.Test
 
                 protected override void OnReceivedRequestError(HttpRequest request, string error) =>
                     server.Errors.Enqueue(request.IsErrorSet);
+            }
+        }
+
+        [TestCase(false, 32)]
+        [TestCase(true, 32)]
+        [TestCase(false, 256)]
+        [TestCase(true, 256)]
+        public void PipelinedMessagesContinueAtTcpReceiveLimit(bool asyncConnect, int initialSize)
+        {
+            const int limit = 47, messages = 20;
+            using (var server = new Server { ReceiveLimit = limit })
+            {
+                server.Option.ReceiveBufferSize = initialSize;
+                Assert.IsTrue(server.Start());
+                using (var client = new Client((IPEndPoint)server.Endpoint))
+                {
+                    client.Option.ReceiveBufferLimit = limit;
+                    client.Option.ReceiveBufferSize = initialSize;
+                    client.Option.SendBufferSize = 512;
+                    Assert.IsTrue(asyncConnect ? client.ConnectAsync() : client.Connect());
+                    Assert.IsTrue(SpinWait.SpinUntil(() => client.IsConnected, 3000));
+                    if (!asyncConnect) client.ReceiveAsync();
+
+                    var pipeline = new StringBuilder();
+                    var expected = new List<string>();
+                    for (int i = 0; i < messages; i++)
+                    {
+                        bool text = i % 2 == 0;
+                        pipeline.Append("GET ").Append(text ? "/text" : "/chars").Append(" HTTP/1.1\r\nX-Pad: ")
+                            .Append('a', 128).Append("\r\n\r\n");
+                        expected.Add(text ? "A😀中" : "中😀A");
+                    }
+                    var bytes = Encoding.ASCII.GetBytes(pipeline.ToString());
+                    Assert.AreEqual(bytes.Length, client.SendRequestBody(bytes, 0, bytes.Length));
+                    Assert.IsTrue(SpinWait.SpinUntil(() => Volatile.Read(ref client.Completed) == messages, 5000));
+                    CollectionAssert.AreEqual(expected, client.Bodies);
+                    Assert.AreEqual(messages, server.Requests.Count);
+                    Assert.AreEqual(Math.Min(initialSize, limit), client.FirstReadCapacity);
+                    Assert.AreEqual(Math.Min(initialSize, limit), server.FirstReadCapacity);
+                    Assert.AreEqual(limit, client.LastReadCapacity);
+                    Assert.AreEqual(limit, server.LastReadCapacity);
+                    Assert.IsTrue(SpinWait.SpinUntil(() => server.LastConnectedSession != null, 3000));
+                    Assert.IsTrue(client.IsConnected && server.LastConnectedSession.IsConnected);
+                }
+            }
+        }
+
+        [Test]
+        public void QueuedSlicesKeepTheirOrderAndAllowImmediateSourceReuse()
+        {
+            using (var server = new Server())
+            using (var peer = new System.Net.Sockets.TcpClient())
+            {
+                Assert.IsTrue(server.Start());
+                peer.Connect((IPEndPoint)server.Endpoint);
+                peer.ReceiveTimeout = 3000;
+                Assert.IsTrue(SpinWait.SpinUntil(() => server.LastConnectedSession != null, 3000));
+                var session = server.LastConnectedSession;
+                const int size = 4096, chunks = 16;
+                var source = new byte[size + 2];
+                var expected = new byte[size * chunks];
+                for (int chunk = 0; chunk < chunks; chunk++)
+                {
+                    for (int i = 1; i <= size; i++) source[i] = (byte)(i + chunk);
+                    Array.Copy(source, 1, expected, chunk * size, size);
+                    Assert.IsTrue(session.SendResponseBodyAsync(source, 1, size));
+                    Array.Clear(source, 0, source.Length);
+                }
+
+                var received = new byte[expected.Length];
+                var stream = peer.GetStream();
+                int offset = 0;
+                while (offset < received.Length)
+                {
+                    int read = stream.Read(received, offset, received.Length - offset);
+                    Assert.Greater(read, 0);
+                    offset += read;
+                }
+                CollectionAssert.AreEqual(expected, received);
+            }
+        }
+
+        [Test]
+        public void IdleServersCanBeStoppedAndDisposed()
+        {
+            using (var tcp = new TcpServer(IPAddress.Loopback, 0))
+            using (var udp = new AIO.Net.UdpServer(IPAddress.Loopback, 0))
+            {
+                Assert.IsFalse(tcp.Stop());
+                Assert.IsFalse(udp.Stop());
+                tcp.Dispose();
+                udp.Dispose();
+                Assert.IsTrue(tcp.IsDisposed && udp.IsDisposed);
+            }
+        }
+
+        private sealed class InterfaceSender : TcpSession, INetSession
+        {
+            internal byte[] ReceivedSlice;
+            internal InterfaceSender(TcpServer server) : base(server) { }
+            bool INetSession.SendAsync(byte[] bytes)
+            {
+                ReceivedSlice = bytes;
+                return true;
+            }
+        }
+
+        [Test]
+        public void AsyncSlicesPreserveCustomInterfaceDispatchAndBufferOwnership()
+        {
+            using (var server = new Server())
+            using (var sender = new InterfaceSender(server))
+            {
+                INetSession session = sender;
+                var buffer = new byte[] { 1, 2, 3, 4 };
+                Assert.IsTrue(session.SendAsync(buffer, 1, 2));
+                buffer[1] = 0;
+                CollectionAssert.AreEqual(new byte[] { 2, 3 }, sender.ReceivedSlice);
             }
         }
 
@@ -384,6 +516,15 @@ namespace ALL.Test
             internal string PartialBody;
             internal bool LengthsMatch = true;
             internal int HeaderCount;
+            internal int Completed;
+            internal int FirstReadCapacity;
+            internal int LastReadCapacity;
+            protected override void OnReceived(byte[] buffer, int offset, int size)
+            {
+                Interlocked.CompareExchange(ref FirstReadCapacity, buffer.Length, 0);
+                Volatile.Write(ref LastReadCapacity, buffer.Length);
+                base.OnReceived(buffer, offset, size);
+            }
             internal volatile bool Disconnected;
             internal int MaxWrite = int.MaxValue;
             internal int RemainingWrites = int.MaxValue;
@@ -409,6 +550,7 @@ namespace ALL.Test
             {
                 LengthsMatch &= response.BodyBytes.Length == response.BodyLength;
                 Bodies.Add(response.Body);
+                Interlocked.Increment(ref Completed);
             }
             protected override void OnReceivedResponseError(HttpResponse response, string error)
             {

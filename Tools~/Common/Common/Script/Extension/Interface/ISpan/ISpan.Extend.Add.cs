@@ -58,7 +58,7 @@ namespace AIO
             var result = new T[array.Length + items.Count];
             Array.ConstrainedCopy(array, 0, result, 0, array.Length);
             var index = array.Length;
-            foreach (var item in items) array[index++] = item;
+            foreach (var item in items) result[index++] = item;
             return result;
         }
     }

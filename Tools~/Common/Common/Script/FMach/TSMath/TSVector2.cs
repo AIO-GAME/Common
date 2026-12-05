@@ -221,27 +221,18 @@ namespace AIO.FMach
         /// <returns>
         /// A <see cref="System.Single"/>
         /// </returns>
+        /// <summary>Distance with wide subtraction and saturation when the finite result is unrepresentable.</summary>
         public static FP Distance(TSVector2 value1, TSVector2 value2)
         {
-            FP result;
-            DistanceSquared(ref value1, ref value2, out result);
-            return (FP)FP.Sqrt(result);
+            return FixedWide.Distance(value1.x,value1.y,FP.Zero,FP.Zero,value2.x,value2.y,FP.Zero,FP.Zero,false);
         }
 
-        public static void Distance(ref TSVector2 value1, ref TSVector2 value2, out FP result)
-        {
-            DistanceSquared(ref value1, ref value2, out result);
-            result = (FP)FP.Sqrt(result);
-        }
-
+        public static void Distance(ref TSVector2 value1, ref TSVector2 value2, out FP result) { result = Distance(value1, value2); }
         public static FP DistanceSquared(TSVector2 value1, TSVector2 value2)
         {
-            FP result;
-            DistanceSquared(ref value1, ref value2, out result);
-            return result;
+            return FixedWide.Distance(value1.x,value1.y,FP.Zero,FP.Zero,value2.x,value2.y,FP.Zero,FP.Zero,true);
         }
-
-        public static void DistanceSquared(ref TSVector2 value1, ref TSVector2 value2, out FP result) { result = (value1.x - value2.x) * (value1.x - value2.x) + (value1.y - value2.y) * (value1.y - value2.y); }
+        public static void DistanceSquared(ref TSVector2 value1, ref TSVector2 value2, out FP result) { result = DistanceSquared(value1, value2); }
 
         /// <summary>
         /// Devide first vector with the secund vector
@@ -310,24 +301,19 @@ namespace AIO.FMach
             result.y = TSMath.Hermite(value1.y, tangent1.y, value2.y, tangent2.y, amount);
         }
 
-        public FP magnitude
+        /// <summary>Length calculated after scaling; saturates if the length is out of range.</summary>
+        public FP magnitude { get { return FixedWide.Length(x, y, FP.Zero, FP.Zero); } }
+
+        /// <summary>Limits the length using a wide squared comparison, including when length exceeds MaxValue.</summary>
+        public static TSVector2 ClampMagnitude(TSVector2 vector, FP maxLength)
         {
-            get
-            {
-                FP result;
-                DistanceSquared(ref this, ref zeroVector, out result);
-                return FP.Sqrt(result);
-            }
+            if (FP.IsNaN(maxLength) || FP.IsNaN(vector.x) || FP.IsNaN(vector.y)) return new TSVector2(FP.NaN);
+            if (maxLength <= FP.Zero) return default(TSVector2);
+            return FixedWide.ExceedsLength(vector.x, vector.y, FP.Zero, FP.Zero, maxLength) ? Normalize(vector) * maxLength : vector;
         }
 
-        public static TSVector2 ClampMagnitude(TSVector2 vector, FP maxLength) { return Normalize(vector) * maxLength; }
-
-        public FP LengthSquared()
-        {
-            FP result;
-            DistanceSquared(ref this, ref zeroVector, out result);
-            return result;
-        }
+        /// <summary>Squared length, saturated to MaxValue if it exceeds the finite range.</summary>
+        public FP LengthSquared() { return FixedWide.LengthSquared(x, y, FP.Zero, FP.Zero); }
 
         public static TSVector2 Lerp(TSVector2 value1, TSVector2 value2, FP amount)
         {
@@ -451,13 +437,12 @@ namespace AIO.FMach
             }
         }
 
+        /// <summary>Normalizes finite vectors after scaling; zero remains zero and non-finite inputs return NaN components.</summary>
         public static void Normalize(ref TSVector2 value, out TSVector2 result)
         {
-            FP factor;
-            DistanceSquared(ref value, ref zeroVector, out factor);
-            factor   = 1f / (FP)FP.Sqrt(factor);
-            result.x = value.x * factor;
-            result.y = value.y * factor;
+            result = value;
+            FP z = FP.Zero, w = FP.Zero;
+            FixedWide.Normalize(ref result.x, ref result.y, ref z, ref w);
         }
 
         public static TSVector2 SmoothStep(TSVector2 value1, TSVector2 value2, FP amount)

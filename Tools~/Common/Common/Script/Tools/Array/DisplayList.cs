@@ -15,7 +15,7 @@ namespace AIO
     /// <typeparam name="T">泛型</typeparam>
     public class DisplayList<T> : IDisposable, IDictionary<string, T>, IList<T>
     {
-        private int _PageIndex = 1;
+        private int page_index = 1;
 
         /// <summary>
         /// 构造函数
@@ -62,7 +62,7 @@ namespace AIO
         /// </summary>
         public int PageIndex
         {
-            get => _PageIndex;
+            get => page_index;
             set => CurrentPageValues = GetPage(value);
         }
 
@@ -252,7 +252,7 @@ namespace AIO
         /// </summary>
         private T[] GetPage(int index)
         {
-            _PageIndex = index;
+            page_index = index;
             if (index < 0 || index >= PageCount) return null;
             var start                                          = index * PageSize;
             var end                                            = start + PageSize;

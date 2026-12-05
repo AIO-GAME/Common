@@ -350,91 +350,38 @@ namespace AIO.FMach
             return result;
         }
 
+        /// <summary>Returns a Q31.32 determinant using ordinary wrapping arithmetic. For robust
+        /// inversion of small or large determinants, use TryInverse instead.</summary>
         public FP Determinant()
         {
             return M11 * M22 * M33 + M12 * M23 * M31 + M13 * M21 * M32 -
                    M31 * M22 * M13 - M32 * M23 * M11 - M33 * M21 * M12;
         }
 
+        /// <summary>Attempts an exact rational inverse, rounded to Q31.32. Returns false for singular,
+        /// non-finite, or unrepresentable results. It does not estimate input conditioning.</summary>
+        public static bool TryInverse(TSMatrix matrix, out TSMatrix result)
+        {
+            bool diagonalResult = FixedWide.TryDiagonalInverse(matrix, out result, out bool handled);
+            if (handled) return diagonalResult;
+            bool smallResult = FixedWide.TrySmallInverse(matrix, out result, out handled);
+            if (handled) return smallResult;
+            FP[,] a = { { matrix.M11, matrix.M12, matrix.M13 }, { matrix.M21, matrix.M22, matrix.M23 }, { matrix.M31, matrix.M32, matrix.M33 } };
+            if (!FixedWide.TryInverse(a, out FP[,] b)) { result = default(TSMatrix); return false; }
+            result = new TSMatrix(b[0,0], b[0,1], b[0,2], b[1,0], b[1,1], b[1,2], b[2,0], b[2,1], b[2,2]);
+            return true;
+        }
+
+        /// <summary>Inverts the matrix; returns all PositiveInfinity when TryInverse fails.</summary>
         public static void Invert(ref TSMatrix matrix, out TSMatrix result)
         {
-            var determinantInverse = 1 / matrix.Determinant();
-            var m11                = (matrix.M22 * matrix.M33 - matrix.M23 * matrix.M32) * determinantInverse;
-            var m12                = (matrix.M13 * matrix.M32 - matrix.M33 * matrix.M12) * determinantInverse;
-            var m13                = (matrix.M12 * matrix.M23 - matrix.M22 * matrix.M13) * determinantInverse;
-
-            var m21 = (matrix.M23 * matrix.M31 - matrix.M21 * matrix.M33) * determinantInverse;
-            var m22 = (matrix.M11 * matrix.M33 - matrix.M13 * matrix.M31) * determinantInverse;
-            var m23 = (matrix.M13 * matrix.M21 - matrix.M11 * matrix.M23) * determinantInverse;
-
-            var m31 = (matrix.M21 * matrix.M32 - matrix.M22 * matrix.M31) * determinantInverse;
-            var m32 = (matrix.M12 * matrix.M31 - matrix.M11 * matrix.M32) * determinantInverse;
-            var m33 = (matrix.M11 * matrix.M22 - matrix.M12 * matrix.M21) * determinantInverse;
-
-            result.M11 = m11;
-            result.M12 = m12;
-            result.M13 = m13;
-
-            result.M21 = m21;
-            result.M22 = m22;
-            result.M23 = m23;
-
-            result.M31 = m31;
-            result.M32 = m32;
-            result.M33 = m33;
+            if (TryInverse(matrix, out result)) return;
+            FP inf = FP.PositiveInfinity;
+            result = new TSMatrix(inf, inf, inf, inf, inf, inf, inf, inf, inf);
         }
 
-        /// <summary>
-        /// Calculates the inverse of a give matrix.
-        /// </summary>
-        /// <param name="matrix">The matrix to invert.</param>
-        /// <param name="result">The inverted JMatrix.</param>
-        public static void Inverse(ref TSMatrix matrix, out TSMatrix result)
-        {
-            var det = 1024 * matrix.M11 * matrix.M22 * matrix.M33 -
-                      1024 * matrix.M11 * matrix.M23 * matrix.M32 -
-                      1024 * matrix.M12 * matrix.M21 * matrix.M33 +
-                      1024 * matrix.M12 * matrix.M23 * matrix.M31 +
-                      1024 * matrix.M13 * matrix.M21 * matrix.M32 -
-                      1024 * matrix.M13 * matrix.M22 * matrix.M31;
-
-            var num11 = 1024 * matrix.M22 * matrix.M33 - 1024 * matrix.M23 * matrix.M32;
-            var num12 = 1024 * matrix.M13 * matrix.M32 - 1024 * matrix.M12 * matrix.M33;
-            var num13 = 1024 * matrix.M12 * matrix.M23 - 1024 * matrix.M22 * matrix.M13;
-
-            var num21 = 1024 * matrix.M23 * matrix.M31 - 1024 * matrix.M33 * matrix.M21;
-            var num22 = 1024 * matrix.M11 * matrix.M33 - 1024 * matrix.M31 * matrix.M13;
-            var num23 = 1024 * matrix.M13 * matrix.M21 - 1024 * matrix.M23 * matrix.M11;
-
-            var num31 = 1024 * matrix.M21 * matrix.M32 - 1024 * matrix.M31 * matrix.M22;
-            var num32 = 1024 * matrix.M12 * matrix.M31 - 1024 * matrix.M32 * matrix.M11;
-            var num33 = 1024 * matrix.M11 * matrix.M22 - 1024 * matrix.M21 * matrix.M12;
-
-            if (det == 0)
-            {
-                result.M11 = FP.PositiveInfinity;
-                result.M12 = FP.PositiveInfinity;
-                result.M13 = FP.PositiveInfinity;
-                result.M21 = FP.PositiveInfinity;
-                result.M22 = FP.PositiveInfinity;
-                result.M23 = FP.PositiveInfinity;
-                result.M31 = FP.PositiveInfinity;
-                result.M32 = FP.PositiveInfinity;
-                result.M33 = FP.PositiveInfinity;
-            }
-            else
-            {
-                result.M11 = num11 / det;
-                result.M12 = num12 / det;
-                result.M13 = num13 / det;
-                result.M21 = num21 / det;
-                result.M22 = num22 / det;
-                result.M23 = num23 / det;
-                result.M31 = num31 / det;
-                result.M32 = num32 / det;
-                result.M33 = num33 / det;
-            }
-        }
+        /// <summary>Equivalent to Invert.</summary>
+        public static void Inverse(ref TSMatrix matrix, out TSMatrix result) { Invert(ref matrix, out result); }
 
         #endregion
 

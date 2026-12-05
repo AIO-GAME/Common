@@ -167,6 +167,7 @@ namespace AIO
                         return false;
 
                     if (constraintAttributes.HasFlag(GenericParameterAttributes.DefaultConstructorConstraint) &&
+                        !closedConstructedType.IsValueType &&
                         closedConstructedType.GetConstructor(Type.EmptyTypes) == null)
                         return false;
                 }
@@ -192,15 +193,14 @@ namespace AIO
                 {
                     if (!closedConstructedType.IsArray || closedConstructedType.GetArrayRank() != openConstructedType.GetArrayRank())
                         return false;
-
-                    openConstructedType   = openConstructedType.GetElementType();
-                    closedConstructedType = closedConstructedType.GetElementType();
+                    if ((openConstructedType == openConstructedType.GetElementType().MakeArrayType()) !=
+                        (closedConstructedType == closedConstructedType.GetElementType().MakeArrayType())) return false;
+                    return IsMakeGenericTypeVia(openConstructedType.GetElementType(), closedConstructedType.GetElementType());
                 }
                 else if (openConstructedType.IsByRef)
                 {
                     if (!closedConstructedType.IsByRef) return false;
-                    openConstructedType   = openConstructedType.GetElementType();
-                    closedConstructedType = closedConstructedType.GetElementType();
+                    return IsMakeGenericTypeVia(openConstructedType.GetElementType(), closedConstructedType.GetElementType());
                 }
                 else
                 {
@@ -242,10 +242,15 @@ namespace AIO
                 // The open-constructed type is a generic parameter.
                 // We can directly map it to the closed-constructed type.
 
-                if (!closedConstructedType.ContainsGenericParameters &&
-                    !resolvedGenericParameters.TrySet(openConstructedType, closedConstructedType) &&
-                    resolvedGenericParameters[openConstructedType] != closedConstructedType)
-                    throw new InvalidOperationException("Nested generic parameters resolve to different values.");
+                if (!closedConstructedType.ContainsGenericParameters)
+                {
+                    if (resolvedGenericParameters.TryGetValue(openConstructedType, out var resolved))
+                    {
+                        if (resolved != closedConstructedType)
+                            throw new InvalidOperationException("Nested generic parameters resolve to different values.");
+                    }
+                    else resolvedGenericParameters.Add(openConstructedType, closedConstructedType);
+                }
 
                 return closedConstructedType;
             }
@@ -286,7 +291,10 @@ namespace AIO
                 var openConstructedElementType = openConstructedType.GetElementType();
                 var closedConstructedElementType = closedConstructedType.GetElementType();
 
-                return openConstructedElementType.MakeGenericTypeVia(closedConstructedElementType, resolvedGenericParameters, false).MakeArrayType(openConstructedType.GetArrayRank());
+                var elementType = openConstructedElementType.MakeGenericTypeVia(closedConstructedElementType, resolvedGenericParameters, false);
+                return openConstructedType == openConstructedElementType.MakeArrayType()
+                    ? elementType.MakeArrayType()
+                    : elementType.MakeArrayType(openConstructedType.GetArrayRank());
             }
 
             if (openConstructedType.IsByRef)

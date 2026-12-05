@@ -30,12 +30,25 @@ namespace AIO
         }
 
         /// <summary>
-        /// 获取 Enum 值
+        /// 按 SetEnum 的四字节格式读取枚举。旧的变长格式使用 GetEnumLegacyLength。
         /// </summary>
         public static T GetEnum<T>(this IList<byte> array, ref int index)
         where T : Enum
         {
-            return (T)Enum.Parse(typeof(T), GetLen(array, ref index).ToString());
+            return GetEnum<T>(array, ref index, false);
+        }
+
+        /// <summary>按 SetEnum 的四字节格式读取枚举，reverse 须与写入时相同。</summary>
+        public static T GetEnum<T>(this IList<byte> array, ref int index, bool reverse) where T : Enum
+        {
+            ValidateEnum32<T>();
+            return (T)Enum.ToObject(typeof(T), GetInt32(array, ref index, reverse));
+        }
+
+        /// <summary>读取旧 GetEnum 使用的变长非负整数格式。</summary>
+        public static T GetEnumLegacyLength<T>(this IList<byte> array, ref int index) where T : Enum
+        {
+            return (T)Enum.Parse(typeof(T), GetLen(array, ref index).ToString(CultureInfo.InvariantCulture));
         }
 
         /// <summary>
@@ -272,14 +285,15 @@ namespace AIO
             return list;
         }
 
-        /// <param name="array">要从中提取字符串的字节数组。</param>
-        /// <param name="index">指向要提取的字符串的第一个字节的索引。</param>
+        /// <summary>读取旧格式：长度前缀后跟逐个变长枚举值。</summary>
+        /// <param name="array">字节数组。</param>
+        /// <param name="index">当前读取位置。</param>
         public static T[] GetEnumArray<T>(this IList<byte> array, ref int index)
         where T : Enum
         {
             var list = GetLenArrayEmtpy<T>(array, ref index);
             if (list == null || list.Length <= 0) return list;
-            for (var i = 0; i < list.Length; i++) list[i] = GetEnum<T>(array, ref index);
+            for (var i = 0; i < list.Length; i++) list[i] = GetEnumLegacyLength<T>(array, ref index);
             return list;
         }
 

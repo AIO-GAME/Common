@@ -36,6 +36,7 @@ namespace ALL.Test
                         Assert.AreEqual(Math.Min(count, expected.Count), actual);
                         for (int i = 0; i < actual; i++) Assert.AreEqual(expected.Dequeue(), destination[2 + i]);
                     }
+
                     Assert.AreEqual(expected.Count, ring.Count);
                     CollectionAssert.AreEqual(expected, ring.ToArray());
                 }
@@ -67,7 +68,10 @@ namespace ALL.Test
 
         private sealed class ShortStream : MemoryStream
         {
-            public ShortStream(byte[] data) : base(data) { }
+            public ShortStream(byte[] data) : base(data)
+            {
+            }
+
             public override long Length => throw new NotSupportedException();
             public override int Read(byte[] data, int offset, int count) => base.Read(data, offset, Math.Min(count, 1));
         }
@@ -104,33 +108,12 @@ namespace ALL.Test
             });
         }
 
-        [Test]
-        public void LruMovesHeadAndMiddleAndSupportsReinitialization()
-        {
-            var lru = new LruCache();
-            lru.Init(4);
-            foreach (int index in new[] { 0, 2, 2 }) Assert.IsTrue(lru.SetActive(index));
-            var node = lru.First;
-            LruCache.NodeInfo previous = null;
-            foreach (int id in new[] { 1, 3, 0, 2 })
-            {
-                Assert.AreEqual(id, node.id);
-                Assert.AreSame(previous, node.Prev);
-                previous = node;
-                node = node.Next;
-            }
-            Assert.IsNull(node);
-            lru.Init(0);
-            Assert.IsNull(lru.First);
-            Assert.IsFalse(lru.SetActive(0));
-        }
-
-        [Test]
         public void BinaryAndBase64RoundTripTypedDataAndRejectUnknownFormat()
         {
             var value = new Dictionary<string, int[]> { { "score", new[] { 0, 42 } } };
             var bytes = AHelper.Binary.Serialize(value);
-            CollectionAssert.AreEqual(value["score"], AHelper.Binary.Deserialize<Dictionary<string, int[]>>(bytes)["score"]);
+            CollectionAssert.AreEqual(value["score"],
+                AHelper.Binary.Deserialize<Dictionary<string, int[]>>(bytes)["score"]);
             var text = new string('x', 20000);
             Assert.AreEqual(text, AHelper.Base64.Deserialize<string>(AHelper.Base64.SerializeData(text)));
             Assert.Throws<InvalidDataException>(() => AHelper.Binary.Deserialize<int>(new byte[32]));

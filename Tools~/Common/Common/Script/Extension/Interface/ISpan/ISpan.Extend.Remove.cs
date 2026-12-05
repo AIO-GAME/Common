@@ -1,6 +1,7 @@
 ﻿#region
 
 using System;
+using System.Collections.Generic;
 using System.Linq;
 
 #endregion
@@ -17,11 +18,7 @@ namespace AIO
         {
             if (arrays is null)
                 return Array.Empty<T>();
-            if (typeof(T).IsClass)
-                return arrays.Where(item => item != null && !item.Equals(value)).ToArray();
-            if (typeof(T).IsValueType)
-                return arrays.Where(item => !item.Equals(value)).ToArray();
-            throw new NotSupportedException($"{typeof(T).FullName} not support Exclude");
+            return arrays.Where(item => !EqualityComparer<T>.Default.Equals(item, value)).ToArray();
         }
 
         /// <summary>
@@ -33,7 +30,7 @@ namespace AIO
             if (arrays is null) throw new ArgumentNullException(nameof(arrays));
             var index = 0;
             for (var i = 0; i < arrays.Length; i++)
-                if (arrays[i] != null && arrays[i].Equals(value))
+                if (EqualityComparer<T>.Default.Equals(arrays[i], value))
                 {
                     index++;
                 }
@@ -57,7 +54,7 @@ namespace AIO
 
             var index = 0;
             for (var i = 0; i < arrays.Length; i++)
-                if (arrays[i] != null && arrays[i].Equals(value))
+                if (EqualityComparer<T>.Default.Equals(arrays[i], value))
                 {
                     index++;
                 }
@@ -74,15 +71,13 @@ namespace AIO
         /// <summary>
         /// 移除 重复 元素的第一个
         /// </summary>
-        /// <remarks>修改原始数组</remarks>
+        /// <remarks>返回新数组，不修改原始数组。</remarks>
         public static T[] Remove<T>(this T[] arrays, T value)
         {
             if (arrays is null) throw new ArgumentNullException(nameof(arrays));
-            if (value is null) return arrays;
             for (var i = 0; i < arrays.Length; i++)
             {
-                if (arrays[i] is null) continue;
-                if (arrays[i].Equals(value))
+                if (EqualityComparer<T>.Default.Equals(arrays[i], value))
                 {
                     var newArray = new T[arrays.Length - 1];
                     Array.ConstrainedCopy(arrays, 0, newArray, 0, i);
@@ -101,11 +96,9 @@ namespace AIO
         public static T[] MRemove<T>(this T[] arrays, T value)
         {
             if (arrays is null) throw new ArgumentNullException(nameof(arrays));
-            if (value is null) return arrays;
             for (var i = 0; i < arrays.Length; i++)
             {
-                if (arrays[i] is null) continue;
-                if (value.Equals(arrays[i])) return arrays.MRemoveAt(i);
+                if (EqualityComparer<T>.Default.Equals(value, arrays[i])) return arrays.MRemoveAt(i);
             }
 
             return arrays;
@@ -173,19 +166,15 @@ namespace AIO
         /// <summary>
         /// 移除 指定 下标元素
         /// </summary>
-        /// <remarks>修改原始数组</remarks>
+        /// <remarks>下标指向原数组；重复下标只移除一次。保留元素前移，尾部填充默认值。</remarks>
         public static T[] MRemoveAt<T>(this T[] arrays, params int[] indexes)
         {
             if (arrays is null) throw new ArgumentNullException(nameof(arrays));
-            for (int i = 0, len = arrays.Length - 1; i < indexes.Length; i++)
-            {
-                var index = indexes[i];
-                if (index < 0 || index > len) throw new IndexOutOfRangeException("RemoveAt index out of range");
-                for (var j = index - i; j < len; j++)
-                    arrays[j] = arrays[j + 1];
-                arrays[len - i] = default;
-            }
-
+            var remove = ValidateRemovalIndexes(arrays.Length, indexes);
+            int write = 0;
+            for (int read = 0; read < arrays.Length; read++)
+                if (!remove.Contains(read)) arrays[write++] = arrays[read];
+            Array.Clear(arrays, write, arrays.Length - write);
             return arrays;
         }
 
@@ -211,31 +200,29 @@ namespace AIO
         /// <summary>
         /// 移除 指定 下标元素
         /// </summary>
-        /// <remarks>不修改原始数组</remarks>
+        /// <remarks>下标指向原数组；重复下标只移除一次，不修改输入下标或原数组。</remarks>
         public static T[] RemoveAt<T>(this T[] arrays, int index, params int[] indexes)
         {
             if (arrays is null) throw new ArgumentNullException(nameof(arrays));
-            var len = arrays.Length - 1;
-            var newArray = new T[arrays.Length - indexes.Length];
-            indexes.MRemoveRepeat().Sort();
-            for (int i = 0, offset = 0, ids = 0; i <= len && index >= 0 && index <= len; i++)
-                if (index > i)
-                {
-                    newArray[offset++] = arrays[i];
-                }
-                else
-                {
-                    if (ids == indexes.Length)
-                    {
-                        Array.ConstrainedCopy(arrays, i + 1, newArray, offset, len - i);
-                        break;
-                    }
+            var remove = ValidateRemovalIndexes(arrays.Length, indexes);
+            if (index < 0 || index >= arrays.Length) throw new IndexOutOfRangeException("RemoveAt index out of range");
+            remove.Add(index);
+            var result = new T[arrays.Length - remove.Count];
+            int write = 0;
+            for (int i = 0; i < arrays.Length; i++) if (!remove.Contains(i)) result[write++] = arrays[i];
+            return result;
+        }
 
-                    index = indexes[ids++];
-                }
-
-
-            return newArray;
+        private static HashSet<int> ValidateRemovalIndexes(int length, int[] indexes)
+        {
+            if (indexes == null) throw new ArgumentNullException(nameof(indexes));
+            var result = new HashSet<int>();
+            foreach (int index in indexes)
+            {
+                if (index < 0 || index >= length) throw new IndexOutOfRangeException("RemoveAt index out of range");
+                result.Add(index);
+            }
+            return result;
         }
 
         #endregion
